@@ -26,12 +26,59 @@
   var aim = { x: 60, y: -50 };
   var ear = 0, earV = 0, look = 1, squash = 0;
   var particles = [];
+  var keys = {}, keyMode = false;   // arrow keys / WASD steer the pestle when there is no mouse
+
+  // What the player can change about the rabbit. `a`/`b` are light and shade.
+  var LOOK_KEY = 'moonrabbit.look.v1';
+  var LOOKS = {
+    fur: { label: '털 색', swatch: true, items: [
+      { id: 'white', name: '흰눈', a: '#fffdf6', b: '#ddd9e6', eye: '#1a2150', inner: '#e7a3ab' },
+      { id: 'cream', name: '인절미', a: '#fff1cf', b: '#e3c995', eye: '#1a2150', inner: '#e7a3ab' },
+      { id: 'grey', name: '잿빛', a: '#d3d8e8', b: '#8f96b3', eye: '#1a2150', inner: '#e7a3ab' },
+      { id: 'brown', name: '밤색', a: '#deb991', b: '#a17a55', eye: '#2a1c1c', inner: '#f1c3b4' },
+      { id: 'pink', name: '진달래', a: '#ffe1e8', b: '#eaa9bd', eye: '#1a2150', inner: '#d9788c' },
+      { id: 'sky', name: '하늘', a: '#dcedff', b: '#9cbfe6', eye: '#1a2150', inner: '#e7a3ab' },
+      { id: 'ink', name: '먹', a: '#5a5a7a', b: '#26263e', eye: '#f6e3a1', inner: '#b98a9a' }
+    ] },
+    ears: { label: '귀', items: [
+      { id: 'long', name: '쫑긋' }, { id: 'lop', name: '축 처진' }, { id: 'short', name: '짧은' }
+    ] },
+    face: { label: '표정', items: [
+      { id: 'dot', name: '말똥말똥' }, { id: 'smile', name: '방긋' }, { id: 'sleepy', name: '졸린' }, { id: 'spark', name: '반짝' }
+    ] },
+    extra: { label: '장식', items: [
+      { id: 'none', name: '없음' }, { id: 'scarf', name: '목도리' }, { id: 'ribbon', name: '리본' },
+      { id: 'gat', name: '갓' }, { id: 'glasses', name: '안경' }
+    ] },
+    pestle: { label: '절굿공이', swatch: true, items: [
+      { id: 'wood', name: '나무', a: '#c79a66', b: '#8a6240' },
+      { id: 'bamboo', name: '대나무', a: '#9cc873', b: '#4f7d4a' },
+      { id: 'gold', name: '금', a: '#f6d76a', b: '#b8902f' },
+      { id: 'jade', name: '옥', a: '#9fe0cf', b: '#4a9a8a' },
+      { id: 'ink', name: '먹', a: '#6a6796', b: '#2a2440' }
+    ] }
+  };
+  var skin = { fur: 'white', ears: 'long', face: 'dot', extra: 'none', pestle: 'wood' };
+
+  function lookItem(group, id) {
+    var items = LOOKS[group].items;
+    for (var i = 0; i < items.length; i++) if (items[i].id === id) return items[i];
+    return items[0];
+  }
+  function setSkin(d) {
+    if (!d || typeof d !== 'object') return;
+    for (var g in LOOKS) if (typeof d[g] === 'string') skin[g] = lookItem(g, d[g]).id;
+  }
+  function saveSkin() {
+    try { localStorage.setItem(LOOK_KEY, JSON.stringify(skin)); } catch (e) { /* storage may be unavailable */ }
+  }
 
   function snapshot() {
     return {
       x: s.x, y: s.y, vx: s.vx, vy: s.vy, dx: s.dx, dy: s.dy,
       t: game.t, best: game.best, falls: game.falls, won: game.won,
-      sound: game.sound, zoneSeen: game.zoneSeen
+      sound: game.sound, zoneSeen: game.zoneSeen,
+      skin: { fur: skin.fur, ears: skin.ears, face: skin.face, extra: skin.extra, pestle: skin.pestle }
     };
   }
 
@@ -134,12 +181,33 @@
       pointer.touch = true;
     } else {
       pointer.touch = false;
+      keyMode = false;   // the mouse takes over again as soon as it moves
     }
     pointer.x = e.clientX; pointer.y = e.clientY; pointer.known = true;
   });
 
+  var AIM_KEYS = {
+    ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+    KeyA: [-1, 0], KeyD: [1, 0], KeyW: [0, -1], KeyS: [0, 1]
+  };
+
+  function clampAim(max) {
+    var l = Math.sqrt(aim.x * aim.x + aim.y * aim.y);
+    if (l > max) { aim.x *= max / l; aim.y *= max / l; }
+  }
+
+  // Held keys slide the aim point around the rabbit. Shift slows it for careful placement.
+  function keyAim(dt) {
+    var kx = 0, ky = 0;
+    for (var code in AIM_KEYS) if (keys[code]) { kx += AIM_KEYS[code][0]; ky += AIM_KEYS[code][1]; }
+    if (!kx && !ky) return;
+    var l = Math.sqrt(kx * kx + ky * ky), sp = (keys.shift ? 150 : 460) * dt;
+    aim.x += (kx / l) * sp; aim.y += (ky / l) * sp;
+    clampAim(C.POLE_MAX * 1.05);
+  }
+
   function updateAim() {
-    if (pointer.touch || !pointer.known) return;
+    if (pointer.touch || keyMode || !pointer.known) return;
     aim.x = (pointer.x - W / 2) / sc + cam.x - s.x;
     aim.y = (pointer.y - H / 2) / sc + cam.y - s.y;
   }
@@ -255,11 +323,97 @@
   $('btnStay').addEventListener('click', function () { $('ending').hidden = true; running = true; });
 
   window.addEventListener('keydown', function (e) {
-    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-    var k = e.key.toLowerCase();
-    if (k === 'r' || k === 'ㄱ') askRestart();
-    else if (k === 'm' || k === 'ㅡ') $('btnSound').click();
-    else if (k === 'escape') { if ($('intro').hidden) openIntro(); else $('btnStart').click(); }
+    keys.shift = e.shiftKey;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (AIM_KEYS[e.code]) {
+      if (!running) return;                      // leave arrows alone while a card is open
+      if (!keyMode) { keyMode = true; clampAim(C.POLE_MAX); }
+      keys[e.code] = true;
+      e.preventDefault();
+      return;
+    }
+    if (e.repeat) return;
+    if (e.code === 'KeyR') askRestart();
+    else if (e.code === 'KeyM') $('btnSound').click();
+    else if (e.code === 'KeyC') { if ($('dress').hidden) openDress(); else closeDress(); }
+    else if (e.code === 'Escape') {
+      if (!$('dress').hidden) closeDress();
+      else if ($('intro').hidden) openIntro();
+      else $('btnStart').click();
+    }
+  });
+  window.addEventListener('keyup', function (e) { keys.shift = e.shiftKey; if (AIM_KEYS[e.code]) keys[e.code] = false; });
+  window.addEventListener('blur', function () { keys = {}; });
+
+  // ---------------------------------------------------------- dressing up
+
+  var dressFromIntro = false;
+
+  function renderPreview() {
+    var cv = $('preview'), g = cv.getContext('2d'), size = cv.clientWidth || 200, r = Math.min(window.devicePixelRatio || 1, 2);
+    if (cv.width !== Math.round(size * r)) { cv.width = cv.height = Math.round(size * r); }
+    g.setTransform(r, 0, 0, r, 0, 0);
+    g.clearRect(0, 0, size, size);
+    var halo = g.createRadialGradient(size / 2, size / 2, 10, size / 2, size / 2, size / 2);
+    halo.addColorStop(0, 'rgba(246,227,161,.28)'); halo.addColorStop(1, 'rgba(246,227,161,0)');
+    g.fillStyle = halo; g.fillRect(0, 0, size, size);
+    g.save();
+    g.translate(size * 0.42, size * 0.66); g.scale(size / 112, size / 112);
+    drawRabbitOn(g, 0, 0, 30, -27, -0.08, 1, 0);
+    g.restore();
+  }
+
+  function syncDress() {
+    for (var g in LOOKS) {
+      for (var i = 0; i < LOOKS[g].items.length; i++) {
+        var id = LOOKS[g].items[i].id, b = $('look-' + g + '-' + id);
+        if (b) b.setAttribute('aria-pressed', skin[g] === id ? 'true' : 'false');
+      }
+    }
+    renderPreview();
+  }
+
+  (function buildDress() {
+    var host = $('dressOptions');
+    Object.keys(LOOKS).forEach(function (g) {
+      var group = LOOKS[g], box = document.createElement('div'), lab = document.createElement('div'), row = document.createElement('div');
+      box.className = 'opt'; lab.className = 'opt-label'; row.className = 'opt-row';
+      lab.textContent = group.label; lab.id = 'look-' + g + '-label';
+      row.setAttribute('role', 'group'); row.setAttribute('aria-labelledby', lab.id);
+      group.items.forEach(function (it) {
+        var b = document.createElement('button');
+        b.type = 'button'; b.id = 'look-' + g + '-' + it.id;
+        if (group.swatch) {
+          b.className = 'swatch'; b.title = it.name; b.setAttribute('aria-label', group.label + ' ' + it.name);
+          b.style.background = 'linear-gradient(135deg, ' + it.a + ' 0 50%, ' + it.b + ' 50% 100%)';
+        } else {
+          b.className = 'chip'; b.textContent = it.name;
+        }
+        b.addEventListener('click', function () { skin[g] = it.id; saveSkin(); syncDress(); });
+        row.appendChild(b);
+      });
+      box.appendChild(lab); box.appendChild(row); host.appendChild(box);
+    });
+  })();
+
+  function openDress() {
+    if (!$('ending').hidden) return;
+    dressFromIntro = !$('intro').hidden;
+    $('intro').hidden = true; $('dress').hidden = false;
+    running = false; keys = {};
+    syncDress();
+  }
+  function closeDress() {
+    $('dress').hidden = true;
+    if (dressFromIntro) openIntro(); else running = true;
+  }
+
+  $('btnDress').addEventListener('click', openDress);
+  $('btnDressIntro').addEventListener('click', openDress);
+  $('btnDressDone').addEventListener('click', closeDress);
+  $('btnDressRandom').addEventListener('click', function () {
+    for (var g in LOOKS) skin[g] = LOOKS[g].items[Math.floor(Math.random() * LOOKS[g].items.length)].id;
+    saveSkin(); syncDress();
   });
 
   // ------------------------------------------------------------- stepping
@@ -275,6 +429,7 @@
   }
 
   function tick(dt) {
+    if (keyMode) keyAim(dt);
     acc += dt;
     var steps = 0;
     while (acc >= C.DT && steps < 16) {
@@ -590,51 +745,104 @@
     }
   }
 
-  function drawRabbit() {
-    var x = s.x, y = s.y, R = C.BODY_R;
-    var tx = s.tx - x, ty = s.ty - y, tl = Math.sqrt(tx * tx + ty * ty) || 1, ux = tx / tl, uy = ty / tl;
+  // Draws the rabbit and its pestle on any 2D context, so the dressing-up
+  // preview shows exactly what the game will.
+  function drawRabbitOn(g, x, y, tipX, tipY, earA, dir, sq) {
+    var R = C.BODY_R, e;
+    var fur = lookItem('fur', skin.fur), wood = lookItem('pestle', skin.pestle);
+    var tx = tipX - x, ty = tipY - y, tl = Math.sqrt(tx * tx + ty * ty) || 1, ux = tx / tl, uy = ty / tl;
 
     // pestle: slim shaft, heavy rounded head at the working end
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#8a6240'; ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.moveTo(x - ux * 14, y - uy * 14); ctx.lineTo(s.tx - ux * 6, s.ty - uy * 6); ctx.stroke();
-    ctx.strokeStyle = '#c79a66'; ctx.lineWidth = C.TIP_R * 2;
-    ctx.beginPath(); ctx.moveTo(s.tx - ux * 18, s.ty - uy * 18); ctx.lineTo(s.tx, s.ty); ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,236,200,.55)'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(s.tx - ux * 16 + uy * 4, s.ty - uy * 16 - ux * 4); ctx.lineTo(s.tx - ux * 3 + uy * 4, s.ty - uy * 3 - ux * 4); ctx.stroke();
+    g.lineCap = 'round';
+    g.strokeStyle = wood.b; g.lineWidth = 7;
+    g.beginPath(); g.moveTo(x - ux * 14, y - uy * 14); g.lineTo(tipX - ux * 6, tipY - uy * 6); g.stroke();
+    g.strokeStyle = wood.a; g.lineWidth = C.TIP_R * 2;
+    g.beginPath(); g.moveTo(tipX - ux * 18, tipY - uy * 18); g.lineTo(tipX, tipY); g.stroke();
+    g.strokeStyle = 'rgba(255,255,255,.4)'; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(tipX - ux * 16 + uy * 4, tipY - uy * 16 - ux * 4); g.lineTo(tipX - ux * 3 + uy * 4, tipY - uy * 3 - ux * 4); g.stroke();
 
-    ctx.save();
-    ctx.translate(x, y + R);
-    ctx.scale(1 + squash * 0.6, 1 - squash);
-    ctx.translate(0, -R);
+    g.save();
+    g.translate(x, y + R);
+    g.scale(1 + sq * 0.6, 1 - sq);
+    g.translate(0, -R);
 
     // ears lean against the motion
-    for (var e = -1; e <= 1; e += 2) {
-      ctx.save();
-      ctx.translate(e * 8, -R + 5);
-      ctx.rotate(e * 0.2 + ear);
-      ctx.fillStyle = '#f7f3e8'; ctx.beginPath(); ctx.ellipse(0, -17, 6.5, 19, 0, 0, 6.2832); ctx.fill();
-      ctx.fillStyle = '#e7a3ab'; ctx.beginPath(); ctx.ellipse(0, -16, 2.8, 12, 0, 0, 6.2832); ctx.fill();
-      ctx.restore();
+    for (e = -1; e <= 1; e += 2) {
+      g.save();
+      if (skin.ears === 'lop') { g.translate(e * 15, -R + 13); g.rotate(e * 2.25 + earA * 0.6); }
+      else { g.translate(e * 8, -R + 5); g.rotate(e * 0.2 + earA); }
+      var len = skin.ears === 'short' ? 11 : skin.ears === 'lop' ? 16 : 19;
+      g.fillStyle = fur.a; g.beginPath(); g.ellipse(0, -len + 2, 6.5, len, 0, 0, 6.2832); g.fill();
+      g.fillStyle = fur.inner; g.beginPath(); g.ellipse(0, -len + 3, 2.8, len * 0.62, 0, 0, 6.2832); g.fill();
+      g.restore();
     }
     // tail, body
-    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(-look * (R - 2), 9, 6.5, 0, 6.2832); ctx.fill();
-    var bg = ctx.createRadialGradient(-6, -8, 4, 0, 0, R);
-    bg.addColorStop(0, '#fffdf6'); bg.addColorStop(1, '#ddd9e6');
-    ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(0, 0, R, 0, 6.2832); ctx.fill();
+    g.fillStyle = fur.a; g.beginPath(); g.arc(-dir * (R - 2), 9, 6.5, 0, 6.2832); g.fill();
+    var bg = g.createRadialGradient(-6, -8, 4, 0, 0, R);
+    bg.addColorStop(0, fur.a); bg.addColorStop(1, fur.b);
+    g.fillStyle = bg; g.beginPath(); g.arc(0, 0, R, 0, 6.2832); g.fill();
+
+    if (skin.extra === 'scarf') {
+      g.save();
+      g.beginPath(); g.arc(0, 0, R, 0, 6.2832); g.clip();
+      g.fillStyle = '#c8453b'; g.fillRect(-R, 7, R * 2, 8);
+      g.restore();
+      g.save();
+      g.translate(-dir * 13, 12); g.rotate(-dir * (0.5 - earA * dir * 0.8));
+      g.fillStyle = '#c8453b'; g.fillRect(-3.5, 0, 7, 17);
+      g.fillStyle = '#f3eedd'; g.fillRect(-3.5, 13, 7, 2);
+      g.restore();
+    }
+
     // face turns toward the pestle
-    var fx = look * 5;
-    ctx.fillStyle = '#1a2150';
-    ctx.beginPath(); ctx.arc(fx - 7, -5, 2.6, 0, 6.2832); ctx.arc(fx + 7, -5, 2.6, 0, 6.2832); ctx.fill();
-    ctx.fillStyle = '#e7a3ab';
-    ctx.beginPath(); ctx.ellipse(fx, 1, 2.6, 1.9, 0, 0, 6.2832); ctx.fill();
-    ctx.fillStyle = 'rgba(231,163,171,.45)';
-    ctx.beginPath(); ctx.arc(fx - 12, 3, 3.6, 0, 6.2832); ctx.arc(fx + 12, 3, 3.6, 0, 6.2832); ctx.fill();
-    ctx.restore();
+    var fx = dir * 5;
+    g.fillStyle = fur.eye; g.strokeStyle = fur.eye; g.lineWidth = 1.9; g.lineCap = 'round';
+    if (skin.face === 'smile') {
+      g.beginPath(); g.arc(fx - 7, -3.5, 3, Math.PI, 6.2832); g.stroke();
+      g.beginPath(); g.arc(fx + 7, -3.5, 3, Math.PI, 6.2832); g.stroke();
+    } else if (skin.face === 'sleepy') {
+      g.beginPath(); g.moveTo(fx - 10, -4.5); g.lineTo(fx - 4, -4.5); g.moveTo(fx + 4, -4.5); g.lineTo(fx + 10, -4.5); g.stroke();
+    } else {
+      var er = skin.face === 'spark' ? 3.6 : 2.6;
+      g.beginPath(); g.arc(fx - 7, -5, er, 0, 6.2832); g.arc(fx + 7, -5, er, 0, 6.2832); g.fill();
+      if (skin.face === 'spark') {
+        g.fillStyle = '#ffffff';
+        g.beginPath(); g.arc(fx - 8, -6.2, 1.3, 0, 6.2832); g.arc(fx + 6, -6.2, 1.3, 0, 6.2832); g.fill();
+      }
+    }
+    g.fillStyle = fur.inner;
+    g.beginPath(); g.ellipse(fx, 1, 2.6, 1.9, 0, 0, 6.2832); g.fill();
+    g.globalAlpha = 0.45;
+    g.beginPath(); g.arc(fx - 12, 3, 3.6, 0, 6.2832); g.arc(fx + 12, 3, 3.6, 0, 6.2832); g.fill();
+    g.globalAlpha = 1;
+
+    if (skin.extra === 'glasses') {
+      g.strokeStyle = fur.eye; g.lineWidth = 1.6;
+      g.beginPath(); g.arc(fx - 7, -5, 5.6, 0, 6.2832); g.stroke();
+      g.beginPath(); g.arc(fx + 7, -5, 5.6, 0, 6.2832); g.stroke();
+      g.beginPath(); g.moveTo(fx - 1.4, -5); g.lineTo(fx + 1.4, -5); g.stroke();
+    } else if (skin.extra === 'ribbon') {
+      g.save();
+      g.translate(dir * 11, -R + 5);
+      g.fillStyle = '#e85a7a';
+      g.beginPath(); g.moveTo(0, 0); g.lineTo(-9, -6); g.lineTo(-9, 6); g.closePath(); g.fill();
+      g.beginPath(); g.moveTo(0, 0); g.lineTo(9, -6); g.lineTo(9, 6); g.closePath(); g.fill();
+      g.fillStyle = '#ffd0da'; g.beginPath(); g.arc(0, 0, 2.6, 0, 6.2832); g.fill();
+      g.restore();
+    } else if (skin.extra === 'gat') {
+      // 갓: a wide sheer brim and a small crown, worn between the ears
+      g.fillStyle = 'rgba(16,16,34,.9)';
+      g.beginPath(); g.moveTo(-9, -R + 2); g.lineTo(-7, -R - 13); g.lineTo(7, -R - 13); g.lineTo(9, -R + 2); g.closePath(); g.fill();
+      g.fillStyle = 'rgba(16,16,34,.78)';
+      g.beginPath(); g.ellipse(0, -R + 3, 27, 5, 0, 0, 6.2832); g.fill();
+      g.strokeStyle = 'rgba(246,227,161,.6)'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(-8.5, -R - 1); g.lineTo(8.5, -R - 1); g.stroke();
+    }
+    g.restore();
 
     // paws on the shaft
-    ctx.fillStyle = '#f7f3e8';
-    ctx.beginPath(); ctx.arc(x + ux * 20, y + uy * 20, 5.5, 0, 6.2832); ctx.arc(x + ux * 31, y + uy * 31, 5.5, 0, 6.2832); ctx.fill();
+    g.fillStyle = fur.a;
+    g.beginPath(); g.arc(x + ux * 20, y + uy * 20, 5.5, 0, 6.2832); g.arc(x + ux * 31, y + uy * 31, 5.5, 0, 6.2832); g.fill();
   }
 
   function mix(a, b, t) { return Math.round(a + (b - a) * t); }
@@ -697,7 +905,7 @@
       ctx.beginPath(); ctx.arc(q.x, q.y, 2 + 3 * (1 - a), 0, 6.2832); ctx.fill();
     }
 
-    drawRabbit();
+    drawRabbitOn(ctx, s.x, s.y, s.tx, s.ty, ear, look, squash);
 
     // where the hand is asking the pestle to go
     if (running) {
@@ -744,6 +952,8 @@
   // ------------------------------------------------------------------ boot
 
   function start(hotData) {
+    try { setSkin(JSON.parse(localStorage.getItem(LOOK_KEY) || 'null')); } catch (e) { /* keep the default look */ }
+    if (hotData && hotData.skin) setSkin(hotData.skin);
     if (!(hotData && restore(hotData))) restore(loadSaved());
     setSoundButton();
     resize(); snapCamera();
@@ -751,7 +961,7 @@
     requestAnimationFrame(function (t) { last = t; frame(t); });
   }
 
-  window.addEventListener('resize', resize);
+  window.addEventListener('resize', function () { resize(); if (!$('dress').hidden) renderPreview(); });
   document.addEventListener('visibilitychange', function () { if (document.hidden) save(); });
   window.addEventListener('pagehide', save);
 

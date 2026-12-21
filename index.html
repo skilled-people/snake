@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>달토끼 귀가길</title>
-<meta name="claude:search" content="달토끼 귀가길은 마우스로 절굿공이를 휘둘러 바위, 기와지붕, 돌탑, 연과 풍등, 구름을 딛고 달까지 올라가는 물리 등반 게임입니다. 저장 지점이 없어 떨어지면 다시 올라와야 합니다. 남색 밤하늘에 금빛 초승달이 떠 있는 한 화면짜리 캔버스 게임이며, 흔히 항아리 게임이라고 부르는 장르와 비슷한 조작감입니다.">
+<meta name="claude:search" content="달토끼 귀가길은 마우스나 방향키로 절굿공이를 휘둘러 바위, 기와지붕, 돌탑, 연과 풍등, 구름을 딛고 달까지 올라가는 물리 등반 게임입니다. 저장 지점이 없어 떨어지면 다시 올라와야 합니다. 남색 밤하늘에 금빛 초승달이 떠 있는 한 화면짜리 캔버스 게임이며, 흔히 항아리 게임이라고 부르는 장르와 비슷한 조작감입니다. 토끼의 털 색, 귀, 표정, 장식과 공이 색을 직접 꾸밀 수 있습니다.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Song+Myung&display=swap" rel="stylesheet">
@@ -87,12 +87,28 @@
   .card .result { font-family: var(--font-display); font-size: 22px; font-variant-numeric: tabular-nums; }
   .card .fine { font-size: 13px; color: var(--mist); }
 
+  /* dressing-up card */
+  .card.wide { max-width: 620px; }
+  .card h2 { margin: 0; font-family: var(--font-display); font-weight: 400; font-size: 34px; letter-spacing: .06em; color: var(--moon); }
+  .dress-body { display: flex; flex-wrap: wrap; gap: 18px 26px; align-items: flex-start; }
+  #preview { width: 200px; height: 200px; flex: none; border: 1px solid rgba(174, 183, 220, .25); border-radius: 50%; background: rgba(26, 33, 80, .6); }
+  #dressOptions { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+  .opt { display: grid; grid-template-columns: 5.2em 1fr; align-items: center; gap: 8px; }
+  .opt-label { color: var(--mist); font-size: 14px; }
+  .opt-row { display: flex; flex-wrap: wrap; gap: 7px; }
+  .chip { padding: 5px 12px; }
+  .chip[aria-pressed="true"] { background: var(--moon); color: #1a1a3a; border-color: var(--moon); }
+  .swatch { width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 2px solid rgba(174, 183, 220, .35); }
+  .swatch[aria-pressed="true"] { border-color: var(--moon); box-shadow: 0 0 0 3px rgba(246, 227, 161, .35); }
+
   @media (max-width: 560px) {
     .hud .alt { font-size: 34px; }
     .rail { right: 12px; }
     .rail .tick span { display: none; }
     .veil { background: rgba(10, 14, 42, .8); }
     .zone { font-size: 30px; }
+    #preview { width: 140px; height: 140px; }
+    .opt { grid-template-columns: 1fr; gap: 4px; }
   }
   @media (prefers-reduced-motion: reduce) {
     .zone, .toast { transition: none; }
@@ -119,6 +135,7 @@
 <div class="controls">
   <button type="button" id="btnRestart">처음부터</button>
   <button type="button" id="btnSound" aria-pressed="true">소리 켜짐</button>
+  <button type="button" id="btnDress">꾸미기</button>
   <button type="button" id="btnHelp">조작법</button>
 </div>
 
@@ -127,15 +144,30 @@
     <h1>달토끼<br><em>귀가길</em></h1>
     <p>방아를 찧다 달에서 굴러떨어진 토끼가 있습니다. 손에 남은 건 절굿공이 하나. 이걸로 땅을 짚고, 턱에 걸고, 몸을 밀어 올려 달까지 돌아가세요.</p>
     <ol>
-      <li><span><b>마우스를 움직이면</b> 토끼가 그쪽으로 절굿공이를 뻗습니다. 터치 화면에서는 아무 데나 대고 끌면 됩니다.</span></li>
+      <li><span><b>마우스나 트랙패드를 움직이면</b> 토끼가 그쪽으로 절굿공이를 뻗습니다. 마우스가 없으면 <b>방향키나 WASD</b>로 공이 끝을 옮기고(Shift를 누르면 천천히), 터치 화면에서는 아무 데나 대고 끌면 됩니다.</span></li>
       <li><span><b>공이로 바닥을 누르면</b> 몸이 떠오르고, <b>턱에 걸고 당기면</b> 몸이 딸려 올라갑니다. 천천히 움직일수록 정확합니다.</span></li>
       <li><span><b>저장 지점은 없습니다.</b> 떨어지면 떨어진 곳에서 다시 올라옵니다. 달까지는 108 m입니다.</span></li>
     </ol>
     <div class="row">
       <button type="button" class="primary" id="btnStart">올라가기</button>
       <button type="button" id="btnFresh" hidden>처음부터 다시</button>
+      <button type="button" id="btnDressIntro">토끼 꾸미기</button>
     </div>
-    <p class="fine" id="introFine">R 처음부터 · M 소리 · 진행 상황은 이 브라우저에 저장됩니다.</p>
+    <p class="fine" id="introFine">R 처음부터 · M 소리 · C 꾸미기 · 진행 상황과 토끼 모습은 이 브라우저에 저장됩니다.</p>
+  </div>
+</div>
+
+<div class="veil" id="dress" hidden>
+  <div class="card wide">
+    <h2>토끼 꾸미기</h2>
+    <div class="dress-body">
+      <canvas id="preview" aria-label="지금 고른 토끼 모습"></canvas>
+      <div id="dressOptions"></div>
+    </div>
+    <div class="row">
+      <button type="button" class="primary" id="btnDressDone">이대로 가기</button>
+      <button type="button" id="btnDressRandom">아무렇게나</button>
+    </div>
   </div>
 </div>
 
