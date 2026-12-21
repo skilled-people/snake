@@ -1,0 +1,233 @@
+/*
+ * Headless check that the level can be climbed with the real physics.
+ *
+ * A scripted climber walks the intended route the careful way: it plants the
+ * pestle, then moves its hand slowly so the rabbit is carried to where it
+ * wants to be, never relying on a lucky launch. If this passes, every ledge
+ * is within reach for a patient player.
+ *
+ * Run with: node tests/climb.test.js [-v] [--trace=<leg name>]
+ */
+'use strict';
+const Sim = require('../js/sim.js');
+const C = Sim.C;
+const polys = Sim.makeLevel();
+const VERBOSE = process.argv.includes('-v');
+const TRACE = (process.argv.find((a) => a.startsWith('--trace=')) || '').slice(8);
+
+const s = Sim.newState();
+let time = 0;
+let trace = false;
+let failed = 0;
+
+const H = () => -s.y;
+const tipH = () => -s.ty;
+
+// The hand (pointer) moves at a human pace rather than teleporting.
+const HAND_SPEED = 420;
+const hand = [60, 50];
+
+// Run the sim while aim(s) supplies the wanted tip offset as [dx, dh] (dh up).
+function run(aim, maxT, until) {
+  const n = Math.round(maxT / C.DT);
+  for (let i = 0; i < n; i++) {
+    const a = aim(s);
+    const mx = a[0] - hand[0], my = a[1] - hand[1], ml = Math.hypot(mx, my), cap = HAND_SPEED * C.DT;
+    if (ml > cap) { hand[0] += (mx / ml) * cap; hand[1] += (my / ml) * cap; }
+    else { hand[0] = a[0]; hand[1] = a[1]; }
+    Sim.step(s, polys, hand[0], -hand[1]);
+    time += C.DT;
+    if (trace && i % 24 === 0) {
+      console.log(`     body ${s.x.toFixed(0)},${H().toFixed(0)} v ${s.vx.toFixed(0)},${(-s.vy).toFixed(0)} ` +
+        `tip ${s.tx.toFixed(0)},${tipH().toFixed(0)} ${s.tipContact ? 'grip' : ''}`);
+    }
+    if (until && until(s)) return true;
+  }
+  return !until;
+}
+
+// Move the free tip to a point in the world.
+function tipTo(x, h, maxT) {
+  return run((st) => [x - st.x, h - (-st.y)], maxT || 0.6, (st) => Math.hypot(st.tx - x, -st.ty - h) < 6);
+}
+
+// Press the tip down toward a point until it grips something.
+function plant(x, h, maxT) {
+  return run((st) => [x - st.x, h - (-st.y)], maxT || 0.6, (st) => st.tipContact);
+}
+
+// With the tip gripping, carry the body to (x, h) at a gentle speed.
+function carry(x, h, speed) {
+  speed = speed || 170;
+  const x0 = s.x, h0 = H(), dist = Math.hypot(x - x0, h - h0), T = dist / speed;
+  let t = 0;
+  run((st) => {
+    t += C.DT;
+    const k = Math.min(1, t / T);
+    return [st.tx - (x0 + (x - x0) * k), -st.ty - (h0 + (h - h0) * k)];
+  }, T + 0.25);
+  return Math.hypot(s.x - x, H() - h);
+}
+
+// Neutral pose: pestle held out level, on whichever side it already is, so it
+// does not poke ledges overhead.
+function rest(t) {
+  const side = hand[0] >= 0 ? 1 : -1;
+  run(() => [side * 46, 8], t || 0.5);
+}
+
+// Is there solid footing under this spot (and a little to either side)?
+function footing(x, h) {
+  const solid = (px) => Sim.pushCircle({ x: px, y: -h }, 0.5, polys, null);
+  return solid(x - 5) && solid(x + 5);
+}
+
+// Shuffle along a surface: plant by the feet, lift a little, glide, set down.
+function walkTo(x, tol) {
+  tol = tol || 8;
+  for (let k = 0; k < 40; k++) {
+    const dx = x - s.x;
+    if (Math.abs(dx) <= tol && s.ground) return true;
+    const dir = Math.sign(dx) || 1, h0 = H();
+    run(() => [-dir * 46, 8], 0.3);
+    const feet = h0 - C.BODY_R - 5;
+    let ok = footing(s.x - dir * 30, feet) && plant(s.x - dir * 30, h0 - 20, 0.5);
+    if (!ok && footing(s.x + dir * 30, feet)) {
+      run(() => [-dir * 46, 30], 0.2); run(() => [dir * 46, 30], 0.3);
+      ok = plant(s.x + dir * 30, h0 - 20, 0.5);
+    }
+    if (!ok) return false;
+    const stepX = s.x + dir * Math.min(Math.abs(dx), 60);
+    carry(s.x, h0 + 20);
+    carry(stepX, h0 + 20);
+    rest(0.5);
+  }
+  return Math.abs(x - s.x) <= tol * 2;
+}
+
+// Hook the top of a ledge whose near edge is at edgeX, then pull up and over.
+// dir = +1 when the ledge lies to the right, -1 when to the left.
+function climb(edgeX, topH, dir) {
+  run(() => [0, 40], 0.4);                               // pestle overhead first, clear of everything
+  tipTo(edgeX - dir * 14, topH + 24, 0.7);               // up past the corner
+  if (!plant(edgeX + dir * 14, topH + 2, 0.6) || tipH() < topH) return 'could not hook';
+  carry(edgeX - dir * 30, topH + C.BODY_R + 34);         // up close beside the ledge
+  if (H() < topH + C.BODY_R) return 'could not pull up';
+  carry(s.tx + dir * 20, topH + C.BODY_R + 30);          // lean in over the ledge
+  run(() => [-dir * 64, -4], 0.25);                      // let go: swing the pestle out behind...
+  run(() => [-dir * 46, 8], 0.3);                        // ...and level, then drop onto the ledge
+  rest(0.4);
+  if (H() < topH + C.BODY_R - 4 || dir * (s.x - edgeX) < -4) return 'did not land on ledge';
+  return null;
+}
+
+// Route: [label, standX (where to stand before the move), edgeX, topH, dir, tolerance]
+const route = [
+  ['바위 1', 330, 398, 70, 1],
+  ['바위 2', 498, 534, 150, 1],
+  ['돌담', 735, 760, 230, 1],
+  ['소나무 가지 1', 930, 960, 340, 1],
+  ['소나무 가지 2', 1030, 1000, 450, -1],
+  ['소나무 가지 3', 975, 1000, 560, 1],
+  ['바위 턱', 1012, 950, 660, -1],
+  ['석등', 800, 770, 780, -1],
+  ['처마', 722, 668, 884, -1, 22],
+  'roof',
+  ['감나무 가지 1', 360, 300, 1080, -1, 26],
+  ['감나무 가지 2', 172, 210, 1180, 1],
+  ['바위 마루', 505, 600, 1240, 1],
+  ['탑 기단', 730, 760, 1290, 1],
+  ['탑 1층', 766, 790, 1396, 1],
+  ['탑 2층', 794, 810, 1502, 1],
+  ['탑 3층', 816, 835, 1608, 1],
+  ['연 1', 840, 750, 1690, -1],
+  ['풍등 1', 656, 590, 1780, -1],
+  ['연 2', 526, 450, 1860, -1],
+  ['풍등 2', 356, 290, 1950, -1],
+  ['연 3', 284, 350, 2050, 1],
+  ['풍등 3', 444, 500, 2140, 1],
+  ['연 4', 564, 650, 2220, 1],
+  ['풍등 4', 744, 815, 2310, 1],
+  ['구름 1', 879, 947, 2400, 1],
+  ['구름 2', 952, 888, 2500, -1],
+  ['구름 3', 737, 663, 2590, -1],
+  ['구름 4', 517, 453, 2690, -1],
+  ['구름 5', 266, 193, 2790, -1],
+  ['구름 6', 188, 272, 2880, 1],
+  ['구름 7', 423, 497, 2980, 1],
+  ['구름 8', 686, 717, 3080, 1],
+  ['구름 9', 722, 628, 3170, -1],
+  ['구름 10', 626, 712, 3262, 1],
+  'moon'
+];
+
+function fail(label, why) {
+  console.log(`FAIL ${label}: ${why} (at x=${s.x.toFixed(0)}, h=${H().toFixed(0)})`);
+  failed++;
+  return false;
+}
+
+// Up the tiled roof: a few gentle carried steps up the slope (push too hard
+// and the pestle skids downhill), then hook the flat ridge cap.
+function roof() {
+  const surf = (x) => 864 + (610 - x) * (120 / 220);     // roof surface height on the right slope
+  for (const x of [560, 505, 455]) {
+    run(() => [40, 50], 0.3);
+    if (!plant(s.x + 26, H() - 44, 0.6)) return fail('지붕', 'no footing');
+    carry(s.x, H() + 24, 90);
+    carry(x, surf(x) + 25 + 22, 90);
+    run((st) => [st.tx - st.x, 60], 0.3);
+    rest(0.3);
+  }
+  run(() => [-30, 60], 0.3);
+  tipTo(386, 1022, 0.7);
+  if (!plant(374, 998, 0.6) || tipH() < 1000) return fail('용마루', 'could not hook the ridge');
+  carry(s.x, H() + 30, 90);
+  carry(352, 996 + C.BODY_R + 22, 90);
+  run(() => [64, -4], 0.25);
+  run(() => [40, 50], 0.3);
+  rest(0.5);
+  if (H() < 1012 || Math.abs(s.x - 360) > 30) return fail('용마루', 'not on the ridge');
+  if (VERBOSE) console.log(`ok   용마루  x=${s.x.toFixed(0)} h=${H().toFixed(0)} t=${time.toFixed(1)}s`);
+  return true;
+}
+
+// Over the horn of the moon and into the bowl.
+function moon() {
+  if (!walkTo(772)) return fail('달', 'could not walk to the cloud edge');
+  run(() => [0, 40], 0.4);
+  tipTo(812, 3354, 0.8);                                 // over the tip of the horn
+  if (!plant(866, 3296, 0.8)) return fail('달', 'could not hook the moon');
+  carry(s.x, 3380, 90);
+  carry(852, 3392, 90);
+  carry(892, 3372, 90);
+  run(() => [-64, -4], 0.25);
+  run(() => [10, 60], 4, (st) => Sim.hasWon(st));
+  if (!Sim.hasWon(s)) return fail('달', 'not in the bowl');
+  if (VERBOSE) console.log(`ok   달  x=${s.x.toFixed(0)} h=${H().toFixed(0)} t=${time.toFixed(1)}s`);
+  return true;
+}
+
+function leg(r) {
+  if (r === 'roof') { trace = TRACE === '지붕'; return roof(); }
+  if (r === 'moon') { trace = TRACE === '달'; return moon(); }
+  const [label, standX, edgeX, topH, dir, tol] = r;
+  trace = TRACE !== '' && label === TRACE;
+  if (H() > topH + C.BODY_R - 4) {
+    if (VERBOSE) console.log(`skip ${label} (already at h=${H().toFixed(0)})`);
+    return true;
+  }
+  if (!walkTo(standX, tol)) return fail(label, `could not walk to x=${standX}`);
+  let err = climb(edgeX, topH, dir);
+  if (label === '처마' && err === 'did not land on ledge' && H() > topH - 12 && s.x < 668) err = null; // lands in the eave's dip
+  if (err) return fail(label, err);
+  if (VERBOSE) console.log(`ok   ${label}  x=${s.x.toFixed(0)} h=${H().toFixed(0)} t=${time.toFixed(1)}s`);
+  return true;
+}
+
+run(() => [46, 8], 1);
+if (Math.abs(H() - C.BODY_R) > 1) fail('시작', 'does not rest on the ground');
+for (const r of route) if (!leg(r)) break;
+
+if (failed) { console.log(`\n${failed} failure(s)`); process.exit(1); }
+console.log(`Route climbed to the moon in ${time.toFixed(0)}s of game time.`);

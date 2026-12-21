@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>달토끼 귀가길</title>
+<meta name="claude:search" content="달토끼 귀가길은 마우스로 절굿공이를 휘둘러 바위, 기와지붕, 돌탑, 연과 풍등, 구름을 딛고 달까지 올라가는 물리 등반 게임입니다. 저장 지점이 없어 떨어지면 다시 올라와야 합니다. 남색 밤하늘에 금빛 초승달이 떠 있는 한 화면짜리 캔버스 게임이며, 흔히 항아리 게임이라고 부르는 장르와 비슷한 조작감입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Song+Myung&display=swap" rel="stylesheet">
+<style>
+  /* One night-time world, so a single theme by choice.
+     Layout: full-bleed canvas; HUD pinned top-left, altitude rail on the right edge,
+     controls bottom-left, cards centred over the scene. */
+  :root {
+    color-scheme: dark;
+    --night: #0a0e2a;        /* deepest sky, page background */
+    --indigo: #1a2150;       /* panels, mid sky */
+    --mist: #aeb7dc;         /* secondary text, clouds */
+    --paper: #f3eedd;        /* primary text, rabbit, kite paper */
+    --moon: #f6e3a1;         /* the one accent: moonlight gold */
+    --ember: #f08a3c;        /* warm light: lanterns, persimmons, warnings */
+    --font-display: "Song Myung", "Nanum Myeongjo", "Apple SD Gothic Neo", serif;
+    --font-body: "Gowun Dodum", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--night);
+    color: var(--paper);
+    font-family: var(--font-body);
+    font-size: 15px;
+    line-height: 1.55;
+    overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+
+  /* ---- HUD ---- */
+  .hud { position: fixed; top: 18px; left: 20px; display: flex; flex-direction: column; gap: 2px; pointer-events: none; text-shadow: 0 1px 10px rgba(10, 14, 42, .9); }
+  .hud .name { font-family: var(--font-display); font-size: 17px; letter-spacing: .08em; color: var(--moon); }
+  .hud .alt { font-family: var(--font-display); font-size: 44px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .hud .alt small { font-family: var(--font-body); font-size: 15px; color: var(--mist); margin-left: 4px; }
+  .hud .meta { display: flex; gap: 14px; color: var(--mist); font-variant-numeric: tabular-nums; font-size: 14px; }
+  .hud .meta b { font-weight: 400; color: var(--paper); }
+
+  /* altitude rail: ground at the bottom, moon at the top */
+  .rail { position: fixed; right: 22px; top: 14%; bottom: 14%; width: 2px; background: linear-gradient(to top, rgba(174, 183, 220, .15), rgba(246, 227, 161, .55)); pointer-events: none; }
+  .rail .tick { position: absolute; right: -3px; width: 8px; height: 1px; background: rgba(174, 183, 220, .6); }
+  .rail .tick span { position: absolute; right: 16px; bottom: 6px; writing-mode: vertical-rl; font-family: var(--font-display); font-size: 13px; letter-spacing: .18em; color: rgba(174, 183, 220, .75); white-space: nowrap; }
+  .rail .tick.on span { color: var(--moon); }
+  .rail .me, .rail .best { position: absolute; right: -5px; width: 12px; height: 12px; margin-bottom: -6px; border-radius: 50%; }
+  .rail .me { background: var(--paper); box-shadow: 0 0 12px rgba(243, 238, 221, .8); }
+  .rail .best { right: -3px; width: 8px; height: 8px; margin-bottom: -4px; border: 1px solid var(--moon); }
+
+  .controls { position: fixed; left: 20px; bottom: 18px; display: flex; flex-wrap: wrap; gap: 8px; }
+  button {
+    font: inherit; color: var(--paper); cursor: pointer;
+    background: rgba(26, 33, 80, .72); border: 1px solid rgba(174, 183, 220, .3);
+    padding: 7px 14px; border-radius: 3px;
+  }
+  button:hover { border-color: var(--moon); }
+  button:focus-visible { outline: 2px solid var(--moon); outline-offset: 2px; }
+  button.primary { background: var(--moon); color: #1a1a3a; border-color: var(--moon); font-family: var(--font-display); font-size: 18px; letter-spacing: .1em; padding: 10px 26px; }
+  button.primary:hover { background: #fff3c4; }
+  button.warn { border-color: var(--ember); color: #ffd2ae; }
+
+  /* zone name, written vertically like a hanging scroll */
+  .zone { position: fixed; left: 50%; top: 20%; transform: translateX(-50%); writing-mode: vertical-rl; font-family: var(--font-display); font-size: 40px; letter-spacing: .3em; color: var(--paper); text-shadow: 0 2px 24px rgba(10, 14, 42, .95); opacity: 0; transition: opacity .9s ease; pointer-events: none; }
+  .zone.show { opacity: .92; }
+  .toast { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); max-width: min(520px, calc(100% - 32px)); text-align: center; font-family: var(--font-display); font-size: 20px; color: var(--paper); text-shadow: 0 2px 16px rgba(10, 14, 42, 1); opacity: 0; transition: opacity .7s ease; pointer-events: none; text-wrap: balance; }
+  .toast.show { opacity: .95; }
+
+  /* ---- cards ---- */
+  .veil { position: fixed; inset: 0; display: flex; align-items: center; justify-content: flex-start; padding: 16px clamp(16px, 8vw, 120px); background: linear-gradient(90deg, rgba(10, 14, 42, .86) 0%, rgba(10, 14, 42, .55) 48%, rgba(10, 14, 42, 0) 80%); overflow-y: auto; }
+  .veil[hidden] { display: none; }
+  .card { max-width: 430px; display: flex; flex-direction: column; gap: 16px; }
+  .card h1 { margin: 0; font-family: var(--font-display); font-weight: 400; font-size: clamp(44px, 9vw, 72px); line-height: 1.08; letter-spacing: .04em; color: var(--moon); text-wrap: balance; }
+  .card h1 em { font-style: normal; color: var(--paper); }
+  .card p { margin: 0; color: var(--paper); max-width: 34em; }
+  .card ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; counter-reset: how; }
+  .card ol li { counter-increment: how; display: grid; grid-template-columns: 2.2em 1fr; color: var(--mist); }
+  .card ol li::before { content: counter(how, cjk-ideographic); font-family: var(--font-display); color: var(--moon); }
+  .card ol li b { font-weight: 400; color: var(--paper); }
+  .card .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 6px; }
+  .card .result { font-family: var(--font-display); font-size: 22px; font-variant-numeric: tabular-nums; }
+  .card .fine { font-size: 13px; color: var(--mist); }
+
+  @media (max-width: 560px) {
+    .hud .alt { font-size: 34px; }
+    .rail { right: 12px; }
+    .rail .tick span { display: none; }
+    .veil { background: rgba(10, 14, 42, .8); }
+    .zone { font-size: 30px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .zone, .toast { transition: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="게임 화면: 달토끼가 절굿공이로 밤 풍경을 오릅니다"></canvas>
+
+<div class="hud" aria-live="off">
+  <div class="name">달토끼 귀가길</div>
+  <div class="alt"><span id="alt">0</span><small>m</small></div>
+  <div class="meta"><span>최고 <b id="best">0</b> m</span><span>시간 <b id="time">00:00</b></span><span>추락 <b id="falls">0</b></span></div>
+</div>
+
+<div class="rail" id="rail" aria-hidden="true">
+  <div class="best" id="railBest"></div>
+  <div class="me" id="railMe"></div>
+</div>
+
+<div class="zone" id="zone" aria-hidden="true"></div>
+<div class="toast" id="toast" role="status"></div>
+
+<div class="controls">
+  <button type="button" id="btnRestart">처음부터</button>
+  <button type="button" id="btnSound" aria-pressed="true">소리 켜짐</button>
+  <button type="button" id="btnHelp">조작법</button>
+</div>
+
+<div class="veil" id="intro">
+  <div class="card">
+    <h1>달토끼<br><em>귀가길</em></h1>
+    <p>방아를 찧다 달에서 굴러떨어진 토끼가 있습니다. 손에 남은 건 절굿공이 하나. 이걸로 땅을 짚고, 턱에 걸고, 몸을 밀어 올려 달까지 돌아가세요.</p>
+    <ol>
+      <li><span><b>마우스를 움직이면</b> 토끼가 그쪽으로 절굿공이를 뻗습니다. 터치 화면에서는 아무 데나 대고 끌면 됩니다.</span></li>
+      <li><span><b>공이로 바닥을 누르면</b> 몸이 떠오르고, <b>턱에 걸고 당기면</b> 몸이 딸려 올라갑니다. 천천히 움직일수록 정확합니다.</span></li>
+      <li><span><b>저장 지점은 없습니다.</b> 떨어지면 떨어진 곳에서 다시 올라옵니다. 달까지는 108 m입니다.</span></li>
+    </ol>
+    <div class="row">
+      <button type="button" class="primary" id="btnStart">올라가기</button>
+      <button type="button" id="btnFresh" hidden>처음부터 다시</button>
+    </div>
+    <p class="fine" id="introFine">R 처음부터 · M 소리 · 진행 상황은 이 브라우저에 저장됩니다.</p>
+  </div>
+</div>
+
+<div class="veil" id="ending" hidden>
+  <div class="card">
+    <h1>달에<br><em>닿았습니다</em></h1>
+    <p>토끼가 달 한가운데 자리를 잡았습니다. 오늘 밤 방아 소리가 다시 들릴 겁니다.</p>
+    <p class="result">걸린 시간 <span id="endTime">00:00</span> · 추락 <span id="endFalls">0</span>번</p>
+    <div class="row">
+      <button type="button" class="primary" id="btnAgain">한 번 더</button>
+      <button type="button" id="btnStay">달에 머물기</button>
+    </div>
+  </div>
+</div>
+
+<script src="js/sim.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>

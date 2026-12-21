@@ -1,0 +1,762 @@
+/*
+ * game.js: drawing, input, sound, saving and HUD for 달토끼 귀가길.
+ * All physics and the level live in sim.js.
+ */
+(function () {
+  'use strict';
+
+  var Sim = window.Sim, C = Sim.C;
+  var polys = Sim.makeLevel();
+  var TOP_H = Sim.MOON.floor + C.BODY_R;      // resting height in the moon's bowl
+  var SAVE_KEY = 'moonrabbit.save.v1';
+  var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  var $ = function (id) { return document.getElementById(id); };
+  var canvas = $('view'), ctx = canvas.getContext('2d');
+
+  // ------------------------------------------------------------ game state
+
+  var s = Sim.newState();
+  var game = { t: 0, best: 0, falls: 0, won: false, sound: true, zoneSeen: 0 };
+  var running = false;          // false while a card covers the scene
+  var restH = C.BODY_R;         // height of the last place the rabbit stood still
+  var cam = { x: 600, y: -200 };
+  var W = 0, H = 0, sc = 1, dpr = 1;
+  var pointer = { x: 0, y: 0, known: false, touch: false };
+  var aim = { x: 60, y: -50 };
+  var ear = 0, earV = 0, look = 1, squash = 0;
+  var particles = [];
+
+  function snapshot() {
+    return {
+      x: s.x, y: s.y, vx: s.vx, vy: s.vy, dx: s.dx, dy: s.dy,
+      t: game.t, best: game.best, falls: game.falls, won: game.won,
+      sound: game.sound, zoneSeen: game.zoneSeen
+    };
+  }
+
+  function restore(d) {
+    if (!d || typeof d.x !== 'number' || typeof d.y !== 'number' || !isFinite(d.x + d.y)) return false;
+    s = Sim.newState(d.x, -d.y);
+    s.vx = +d.vx || 0; s.vy = +d.vy || 0;
+    if (isFinite(d.dx) && isFinite(d.dy)) { s.dx = d.dx; s.dy = d.dy; s.tx = s.x + s.dx; s.ty = s.y + s.dy; }
+    game.t = +d.t || 0; game.best = +d.best || 0; game.falls = d.falls | 0;
+    game.won = !!d.won; game.sound = d.sound !== false; game.zoneSeen = d.zoneSeen | 0;
+    restH = -s.y;
+    aim.x = s.dx; aim.y = s.dy;
+    return true;
+  }
+
+  function save() {
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(snapshot())); } catch (e) { /* storage may be unavailable */ }
+  }
+
+  function loadSaved() {
+    try { return JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) { return null; }
+  }
+
+  function reset() {
+    var keepSound = game.sound;
+    s = Sim.newState();
+    game = { t: 0, best: 0, falls: 0, won: false, sound: keepSound, zoneSeen: 0 };
+    restH = C.BODY_R;
+    aim.x = 60; aim.y = -50;
+    snapCamera();
+    save();
+  }
+
+  // ----------------------------------------------------------------- sound
+
+  var audio = null;
+  function initAudio() {
+    if (audio || !game.sound) return;
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      audio = new AC();
+    } catch (e) { audio = null; }
+  }
+
+  function blip(f0, f1, dur, vol, type) {
+    if (!audio || !game.sound) return;
+    try {
+      var t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
+      o.type = type || 'triangle';
+      o.frequency.setValueAtTime(f0, t);
+      o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+      g.gain.setValueAtTime(vol, t);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+      o.connect(g); g.connect(audio.destination);
+      o.start(t); o.stop(t + dur + 0.02);
+    } catch (e) { /* ignore audio hiccups */ }
+  }
+
+  function chime(notes) {
+    for (var i = 0; i < notes.length; i++) {
+      (function (f, d) { setTimeout(function () { blip(f, f, 0.9, 0.07, 'sine'); }, d); })(notes[i], i * 140);
+    }
+  }
+
+  // ------------------------------------------------------------------ view
+
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    sc = Math.max(0.4, Math.min(W / 680, H / 600, 1.7));
+  }
+
+  function cameraTarget(out) {
+    var vw = W / sc, vh = H / sc, pad = 70;
+    var cx = vw >= 1200 + pad * 2 ? 600 : Math.max(vw / 2 - pad, Math.min(1200 + pad - vw / 2, s.x));
+    var cy = Math.min(s.y - vh * 0.08, 130 - vh / 2);
+    out.x = cx; out.y = cy;
+  }
+
+  var _ct = { x: 0, y: 0 };
+  function snapCamera() { cameraTarget(_ct); cam.x = _ct.x; cam.y = _ct.y; }
+
+  // --------------------------------------------------------------- pointer
+
+  canvas.addEventListener('pointerdown', function (e) {
+    pointer.touch = e.pointerType === 'touch';
+    pointer.x = e.clientX; pointer.y = e.clientY; pointer.known = true;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* not fatal */ }
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    if (e.pointerType === 'touch') {
+      // Touch drags nudge the aim instead of jumping to the finger.
+      if (pointer.known && pointer.touch) {
+        aim.x += ((e.clientX - pointer.x) / sc) * 1.5;
+        aim.y += ((e.clientY - pointer.y) / sc) * 1.5;
+        var l = Math.sqrt(aim.x * aim.x + aim.y * aim.y), m = C.POLE_MAX * 1.15;
+        if (l > m) { aim.x *= m / l; aim.y *= m / l; }
+      }
+      pointer.touch = true;
+    } else {
+      pointer.touch = false;
+    }
+    pointer.x = e.clientX; pointer.y = e.clientY; pointer.known = true;
+  });
+
+  function updateAim() {
+    if (pointer.touch || !pointer.known) return;
+    aim.x = (pointer.x - W / 2) / sc + cam.x - s.x;
+    aim.y = (pointer.y - H / 2) / sc + cam.y - s.y;
+  }
+
+  // ------------------------------------------------------------- HUD + UI
+
+  var PROVERBS = [
+    '원숭이도 나무에서 떨어진다.',
+    '일곱 번 넘어져도 여덟 번 일어난다.',
+    '급할수록 돌아가라.',
+    '천 리 길도 한 걸음부터.',
+    '하늘이 무너져도 솟아날 구멍이 있다.',
+    '첫술에 배부르랴.',
+    '공든 탑이 무너지랴.',
+    '비 온 뒤에 땅이 굳어진다.',
+    '고생 끝에 낙이 온다.',
+    '아는 길도 물어 가라.'
+  ];
+  var toastTimer = 0, zoneTimer = 0;
+
+  function toast(text) {
+    var el = $('toast');
+    el.textContent = text;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, 4200);
+  }
+
+  function announceZone(i) {
+    var el = $('zone');
+    el.textContent = Sim.ZONES[i].name;
+    el.classList.add('show');
+    clearTimeout(zoneTimer);
+    zoneTimer = setTimeout(function () { el.classList.remove('show'); }, 2600);
+  }
+
+  function metres(h) { return Math.max(0, Math.round((h - C.BODY_R) / C.UNITS_PER_M)); }
+  function clock(t) {
+    var m = Math.floor(t / 60), sec = Math.floor(t % 60);
+    return (m < 10 ? '0' : '') + m + ':' + (sec < 10 ? '0' : '') + sec;
+  }
+
+  var railTicks = [];
+  (function buildRail() {
+    var rail = $('rail');
+    for (var i = 0; i < Sim.ZONES.length; i++) {
+      var t = document.createElement('div'), sp = document.createElement('span');
+      t.className = 'tick';
+      t.style.bottom = (Sim.ZONES[i].from / TOP_H) * 100 + '%';
+      sp.textContent = Sim.ZONES[i].name;
+      t.appendChild(sp); rail.appendChild(t); railTicks.push(t);
+    }
+  })();
+
+  var hudCache = {};
+  function setText(id, v) { if (hudCache[id] !== v) { hudCache[id] = v; $(id).textContent = v; } }
+
+  function updateHud() {
+    var h = -s.y;
+    setText('alt', String(metres(h)));
+    setText('best', String(metres(game.best)));
+    setText('time', clock(game.t));
+    setText('falls', String(game.falls));
+    $('railMe').style.bottom = Math.max(0, Math.min(1, (h - C.BODY_R) / (TOP_H - C.BODY_R))) * 100 + '%';
+    $('railBest').style.bottom = Math.max(0, Math.min(1, (game.best - C.BODY_R) / (TOP_H - C.BODY_R))) * 100 + '%';
+    var z = Sim.zoneAt(h);
+    for (var i = 0; i < railTicks.length; i++) railTicks[i].classList.toggle('on', i === z);
+  }
+
+  function setSoundButton() {
+    $('btnSound').textContent = game.sound ? '소리 켜짐' : '소리 꺼짐';
+    $('btnSound').setAttribute('aria-pressed', game.sound ? 'true' : 'false');
+  }
+
+  var restartArmed = 0;
+  function askRestart() {
+    var b = $('btnRestart');
+    if (Date.now() < restartArmed) {
+      restartArmed = 0; b.textContent = '처음부터'; b.classList.remove('warn');
+      reset(); $('ending').hidden = true; running = true;
+      toast('다시 벼랑 아래에서 시작합니다.');
+      return;
+    }
+    restartArmed = Date.now() + 3000;
+    b.textContent = '정말요? 한 번 더 누르면 맨 아래로';
+    b.classList.add('warn');
+    setTimeout(function () {
+      if (restartArmed && Date.now() >= restartArmed) { restartArmed = 0; b.textContent = '처음부터'; b.classList.remove('warn'); }
+    }, 3100);
+  }
+
+  function openIntro() {
+    var saved = -s.y > C.BODY_R + 30 || game.t > 5;
+    $('btnStart').textContent = saved ? '이어서 올라가기 (' + metres(-s.y) + ' m)' : '올라가기';
+    $('btnFresh').hidden = !saved;
+    $('intro').hidden = false;
+    running = false;
+  }
+
+  $('btnStart').addEventListener('click', function () {
+    $('intro').hidden = true; running = true; initAudio();
+    if (game.zoneSeen === 0 && -s.y < 200) announceZone(0);
+  });
+  $('btnFresh').addEventListener('click', function () {
+    reset(); $('intro').hidden = true; running = true; initAudio(); announceZone(0);
+  });
+  $('btnRestart').addEventListener('click', askRestart);
+  $('btnHelp').addEventListener('click', openIntro);
+  $('btnSound').addEventListener('click', function () {
+    game.sound = !game.sound; setSoundButton(); if (game.sound) initAudio(); save();
+  });
+  $('btnAgain').addEventListener('click', function () { reset(); $('ending').hidden = true; running = true; announceZone(0); });
+  $('btnStay').addEventListener('click', function () { $('ending').hidden = true; running = true; });
+
+  window.addEventListener('keydown', function (e) {
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    var k = e.key.toLowerCase();
+    if (k === 'r' || k === 'ㄱ') askRestart();
+    else if (k === 'm' || k === 'ㅡ') $('btnSound').click();
+    else if (k === 'escape') { if ($('intro').hidden) openIntro(); else $('btnStart').click(); }
+  });
+
+  // ------------------------------------------------------------- stepping
+
+  var acc = 0, saveClock = 0;
+
+  function puff(x, y, n, col) {
+    if (reduceMotion) return;
+    for (var i = 0; i < n && particles.length < 60; i++) {
+      var a = Math.PI + Math.random() * Math.PI, v = 20 + Math.random() * 70;
+      particles.push({ x: x, y: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v * 0.6, life: 0.5 + Math.random() * 0.3, t: 0, col: col });
+    }
+  }
+
+  function tick(dt) {
+    acc += dt;
+    var steps = 0;
+    while (acc >= C.DT && steps < 16) {
+      updateAim();
+      Sim.step(s, polys, aim.x, aim.y);
+      acc -= C.DT; steps++;
+    }
+    if (steps === 16) acc = 0;
+    game.t += dt;
+
+    var h = -s.y;
+    if (h > game.best) game.best = h;
+
+    // impacts → sound, dust, squash
+    if (s.tipHit > 60) {
+      var v = Math.min(1, s.tipHit / 900);
+      blip(240 + v * 160, 110, 0.07, 0.03 + v * 0.08, 'triangle');
+      if (v > 0.25) puff(s.tx, s.ty + C.TIP_R, 3, 'rgba(174,183,220,');
+    }
+    if (s.bodyHit > 220) {
+      var b = Math.min(1, s.bodyHit / 1400);
+      blip(120, 45, 0.16, 0.06 + b * 0.16, 'sine');
+      squash = Math.max(squash, b * 0.3);
+      puff(s.x, s.y + C.BODY_R, 4 + Math.round(b * 6), 'rgba(174,183,220,');
+    }
+    s.tipHit = 0; s.bodyHit = 0;
+
+    // falls and new zones are judged where the rabbit comes to rest
+    var speed2 = s.vx * s.vx + s.vy * s.vy;
+    if (s.ground && speed2 < 40 * 40) {
+      if (restH - h > 240 && !game.won) {
+        game.falls++;
+        toast(PROVERBS[(game.falls - 1) % PROVERBS.length]);
+      }
+      restH = h;
+      var z = Sim.zoneAt(h - C.BODY_R + 2);
+      if (z > game.zoneSeen) { game.zoneSeen = z; announceZone(z); chime([660, 880]); }
+    }
+
+    if (!game.won && Sim.hasWon(s)) {
+      game.won = true; game.zoneSeen = Sim.ZONES.length - 1;
+      $('endTime').textContent = clock(game.t);
+      $('endFalls').textContent = String(game.falls);
+      $('ending').hidden = false;
+      running = false;
+      chime([523, 659, 784, 1047]);
+      save();
+    }
+
+    saveClock += dt;
+    if (saveClock > 1.5) { saveClock = 0; save(); }
+  }
+
+  // --------------------------------------------------------------- drawing
+
+  function rng(seed) {
+    return function () {
+      seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+      var t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // Precompute which edges of each shape face the sky, for moonlit rims.
+  function pointIn(pts, px, py) {
+    var c = false;
+    for (var i = 0, n = pts.length, j = n - 1; i < n; j = i++) {
+      if ((pts[i].y > py) !== (pts[j].y > py) && px < ((pts[j].x - pts[i].x) * (py - pts[i].y)) / (pts[j].y - pts[i].y) + pts[i].x) c = !c;
+    }
+    return c;
+  }
+  polys.forEach(function (p) {
+    p.rim = [];
+    for (var i = 0, n = p.pts.length, j = n - 1; i < n; j = i++) {
+      var a = p.pts[j], b = p.pts[i], ex = b.x - a.x, ey = b.y - a.y, l = Math.sqrt(ex * ex + ey * ey) || 1;
+      var nx = ey / l, ny = -ex / l, mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      if (pointIn(p.pts, mx + nx * 1.5, my + ny * 1.5)) { nx = -nx; ny = -ny; }
+      if (ny < -0.35) p.rim.push(a, b);
+    }
+  });
+
+  var stars = (function () {
+    var r = rng(7), out = [];
+    for (var i = 0; i < 170; i++) out.push({ x: r(), y: r(), size: 0.5 + r() * 1.5, ph: r() * 6.28, warm: r() > 0.85 });
+    return out;
+  })();
+
+  var wallStones = (function () {
+    var r = rng(21), out = [], y = 22, row = 0;
+    while (y < 230) {
+      var hgt = 24 + r() * 12, x = -(row % 2) * 18 - r() * 10;
+      while (x < 240) {
+        var w = 30 + r() * 26;
+        out.push({ x: x, y: y, w: w, h: hgt, tone: r() });
+        x += w + 3;
+      }
+      y += hgt + 3; row++;
+    }
+    return out;
+  })();
+
+  function tracePoly(p) {
+    ctx.beginPath();
+    ctx.moveTo(p.pts[0].x, p.pts[0].y);
+    for (var i = 1; i < p.pts.length; i++) ctx.lineTo(p.pts[i].x, p.pts[i].y);
+    ctx.closePath();
+  }
+
+  function rim(p, color, width) {
+    if (!p.rim.length) return;
+    ctx.beginPath();
+    for (var i = 0; i < p.rim.length; i += 2) { ctx.moveTo(p.rim[i].x, p.rim[i].y); ctx.lineTo(p.rim[i + 1].x, p.rim[i + 1].y); }
+    ctx.strokeStyle = color; ctx.lineWidth = width || 2; ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+
+  function glow(x, y, r, color, alpha) {
+    var g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, 'rgba(' + color + ',' + alpha + ')');
+    g.addColorStop(1, 'rgba(' + color + ',0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+
+  function rr(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
+  var KITE_BAND = ['#c8453b', '#3565b8', '#3d8a62'];
+
+  function drawPoly(p) {
+    var x = p.rx, y = p.ry, w = p.rw, h = p.rh, i;
+    switch (p.kind) {
+      case 'ground':
+        tracePoly(p); ctx.fillStyle = '#0c1130'; ctx.fill();
+        rim(p, 'rgba(120,138,205,.45)', 2);
+        break;
+      case 'cliff':
+        tracePoly(p); ctx.fillStyle = '#090d26'; ctx.fill();
+        break;
+      case 'rock':
+        tracePoly(p); ctx.fillStyle = '#2a3270'; ctx.fill();
+        rim(p, 'rgba(170,188,245,.7)', 2.5);
+        break;
+      case 'wall':
+        ctx.save();
+        ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+        ctx.fillStyle = '#161b44'; ctx.fillRect(x, y, w, h);
+        for (i = 0; i < wallStones.length; i++) {
+          var st = wallStones[i];
+          ctx.fillStyle = st.tone > 0.6 ? '#333b74' : st.tone > 0.25 ? '#2a3167' : '#232a5c';
+          rr(x + st.x, y + st.y, st.w, st.h, 7); ctx.fill();
+        }
+        ctx.fillStyle = '#12163a'; ctx.fillRect(x, y, w, 18);            // tiled coping
+        ctx.fillStyle = 'rgba(150,170,235,.5)'; ctx.fillRect(x, y, w, 2.5);
+        ctx.restore();
+        break;
+      case 'branch':
+        ctx.fillStyle = p.tree === 'pine' ? '#2b1f36' : '#33222f';
+        rr(x, y, w, h, 9); ctx.fill();
+        ctx.fillStyle = 'rgba(190,170,200,.35)'; ctx.fillRect(x + 8, y, w - 16, 2.5);
+        break;
+      case 'stone':
+        drawStone(p);
+        break;
+      case 'roof':
+        tracePoly(p); ctx.fillStyle = '#171c45'; ctx.fill();
+        ctx.save(); tracePoly(p); ctx.clip();
+        ctx.strokeStyle = 'rgba(130,150,220,.2)'; ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (i = 60; i < 670; i += 13) { ctx.moveTo(i, -1000); ctx.lineTo(i, -840); }   // tile furrows
+        ctx.stroke();
+        ctx.fillStyle = '#0f1336'; ctx.fillRect(40, -858, 640, 14);                       // shadowed eave line
+        ctx.restore();
+        rim(p, 'rgba(160,180,240,.55)', 2.5);
+        ctx.fillStyle = '#232a5c'; rr(326, -1000, 68, 14, 5); ctx.fill();                 // ridge cap
+        ctx.fillStyle = 'rgba(160,180,240,.6)'; ctx.fillRect(332, -997, 56, 2.5);
+        break;
+      case 'kite':
+        ctx.strokeStyle = 'rgba(243,238,221,.22)'; ctx.lineWidth = 1.2;                   // the string trails off below
+        ctx.beginPath(); ctx.moveTo(x + w / 2, y + h);
+        ctx.quadraticCurveTo(x + w / 2 + 20, y + h + 150, x + w / 2 + 130, y + h + 250); ctx.stroke();
+        ctx.fillStyle = '#ebe5d0'; ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = KITE_BAND[p.hue % 3]; ctx.fillRect(x, y, w, 22);
+        ctx.fillStyle = '#1a2150'; ctx.beginPath(); ctx.arc(x + w / 2, y + h / 2 + 8, 18, 0, 6.2832); ctx.fill();
+        ctx.strokeStyle = 'rgba(60,50,40,.55)'; ctx.lineWidth = 1.5;                      // bamboo frame
+        ctx.beginPath();
+        ctx.moveTo(x, y); ctx.lineTo(x + w, y + h); ctx.moveTo(x + w, y); ctx.lineTo(x, y + h);
+        ctx.moveTo(x + w / 2, y); ctx.lineTo(x + w / 2, y + h);
+        ctx.stroke();
+        ctx.strokeStyle = '#2a2440'; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+        break;
+      case 'lamp':
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(x + w / 2, y + h / 2, 150, '240,138,60', 0.22);
+        ctx.restore();
+        var lg = ctx.createLinearGradient(0, y, 0, y + h);
+        lg.addColorStop(0, '#e9843c'); lg.addColorStop(0.75, '#ffc978'); lg.addColorStop(1, '#fff0bd');
+        ctx.fillStyle = lg; rr(x, y, w, h, 9); ctx.fill();
+        ctx.strokeStyle = 'rgba(120,50,20,.35)'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(x + w * 0.33, y + 4); ctx.lineTo(x + w * 0.33, y + h - 4);
+        ctx.moveTo(x + w * 0.67, y + 4); ctx.lineTo(x + w * 0.67, y + h - 4); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,250,225,.9)'; ctx.fillRect(x + 6, y, w - 12, 2.5);
+        break;
+      case 'cloud':
+        ctx.fillStyle = 'rgba(174,183,220,.28)';                                          // soft belly, not solid
+        ctx.beginPath();
+        ctx.ellipse(x + w * 0.3, y + h + 4, w * 0.26, 17, 0, 0, 6.2832);
+        ctx.ellipse(x + w * 0.68, y + h + 8, w * 0.3, 20, 0, 0, 6.2832);
+        ctx.fill();
+        var cg = ctx.createLinearGradient(0, y, 0, y + h);
+        cg.addColorStop(0, '#e6eafb'); cg.addColorStop(1, '#8e99cc');
+        tracePoly(p); ctx.fillStyle = cg; ctx.fill();
+        break;
+      case 'moon':
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(Sim.MOON.cx, -(Sim.MOON.cy - 110), 620, '246,227,161', 0.2);
+        ctx.restore();
+        var mg = ctx.createLinearGradient(0, -3340, 0, -3205);
+        mg.addColorStop(0, '#fff6cf'); mg.addColorStop(1, '#f0d583');
+        tracePoly(p); ctx.fillStyle = mg; ctx.fill();
+        break;
+    }
+  }
+
+  function drawStone(p) {
+    var x = p.rx, y = p.ry, w = p.rw, h = p.rh;
+    var g = ctx.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, '#8b94b8'); g.addColorStop(1, '#5d6690');
+    ctx.fillStyle = g;
+    if (p.sub === 'pslab') {
+      // roof slab of the pagoda: flat on top, undercut below
+      ctx.beginPath();
+      ctx.moveTo(x, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + 8); ctx.lineTo(x + w - 26, y + h); ctx.lineTo(x + 26, y + h); ctx.lineTo(x, y + 8);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(40,46,90,.35)';
+      ctx.beginPath(); ctx.moveTo(x, y + 8); ctx.lineTo(x + 26, y + h); ctx.lineTo(x + w - 26, y + h); ctx.lineTo(x + w, y + 8); ctx.closePath(); ctx.fill();
+      // the undercut is drawn, but the block is square: fill the corners faintly so the eye is not fooled
+      ctx.fillStyle = 'rgba(93,102,144,.5)'; ctx.fillRect(x, y + 8, w, h - 8);
+    } else if (p.sub === 'lantern') {
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = 'rgba(40,46,90,.3)';
+      ctx.fillRect(x, y + 18, w, 4); ctx.fillRect(x, y + 70, w, 4); ctx.fillRect(x, y + h - 18, w, 4);
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      glow(x + w / 2, y + 46, 90, '240,138,60', 0.3);
+      ctx.restore();
+      ctx.fillStyle = '#ffcf7a'; rr(x + w / 2 - 15, y + 30, 30, 32, 4); ctx.fill();     // the fire window
+      ctx.strokeStyle = '#5d6690'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(x + w / 2, y + 30); ctx.lineTo(x + w / 2, y + 62); ctx.stroke();
+    } else if (p.sub === 'spire') {
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = '#8b94b8';
+      for (var k = 0; k < 3; k++) ctx.fillRect(x - 5, y + 20 + k * 18, w + 10, 6);
+    } else {
+      ctx.fillRect(x, y, w, h);
+      if (p.sub === 'pbody') {
+        ctx.fillStyle = 'rgba(40,46,90,.28)';
+        ctx.fillRect(x + w / 2 - 12, y + 22, 24, h - 22);                                 // a shallow niche
+      }
+    }
+    ctx.fillStyle = 'rgba(214,222,250,.75)'; ctx.fillRect(x, y, w, 2.5);
+  }
+
+  // Scenery that the rabbit cannot touch: drawn dimmer than anything solid.
+  function drawBackdrop() {
+    var i;
+    // pine: trunk and flat needle pads behind its branches
+    ctx.fillStyle = '#1c1530';
+    ctx.beginPath();
+    ctx.moveTo(1000, 0); ctx.quadraticCurveTo(1012, -330, 1004, -640); ctx.lineTo(1030, -640);
+    ctx.quadraticCurveTo(1040, -330, 1038, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(24,62,64,.85)';
+    var pads = [[1050, -372, 120, 22], [905, -482, 110, 20], [1085, -592, 105, 20], [1015, -676, 150, 30], [960, -712, 90, 22], [1080, -720, 80, 20]];
+    for (i = 0; i < pads.length; i++) { ctx.beginPath(); ctx.ellipse(pads[i][0], pads[i][1], pads[i][2], pads[i][3], 0, 0, 6.2832); ctx.fill(); }
+
+    // the house under the tiled roof
+    ctx.fillStyle = '#34324e'; ctx.fillRect(170, -846, 380, 146);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    glow(312, -770, 170, '240,160,80', 0.16);
+    ctx.restore();
+    ctx.fillStyle = '#eec27a'; ctx.fillRect(270, -826, 86, 126);                          // a lit paper door
+    ctx.strokeStyle = 'rgba(90,60,30,.6)'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (i = 1; i < 4; i++) { ctx.moveTo(270 + i * 21.5, -826); ctx.lineTo(270 + i * 21.5, -700); }
+    for (i = 1; i < 5; i++) { ctx.moveTo(270, -826 + i * 25); ctx.lineTo(356, -826 + i * 25); }
+    ctx.stroke();
+    ctx.fillStyle = '#1b1530';
+    for (i = 0; i < 5; i++) ctx.fillRect(164 + i * 95, -846, 12, 146);                    // timber posts
+    ctx.fillRect(164, -846, 392, 16);
+
+    // persimmon tree: trunk, a limb, and its fruit
+    ctx.fillStyle = '#231a2c';
+    ctx.beginPath();
+    ctx.moveTo(26, -660); ctx.quadraticCurveTo(40, -980, 30, -1290); ctx.lineTo(54, -1290);
+    ctx.quadraticCurveTo(66, -980, 62, -660); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#231a2c'; ctx.lineWidth = 13; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(48, -1104); ctx.quadraticCurveTo(140, -1120, 222, -1166); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(42, -1250); ctx.quadraticCurveTo(110, -1300, 170, -1310); ctx.stroke();
+  }
+
+  function drawFruit() {
+    var fruit = [[70, -1046], [128, -1042], [236, -1048], [262, -1146], [338, -1142], [420, -1148], [492, -1144], [150, -1296]];
+    for (var i = 0; i < fruit.length; i++) {
+      ctx.fillStyle = '#f08a3c'; ctx.beginPath(); ctx.arc(fruit[i][0], fruit[i][1], 8, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = 'rgba(255,220,170,.7)'; ctx.beginPath(); ctx.arc(fruit[i][0] - 2.5, fruit[i][1] - 3, 2.2, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = '#2f4a3a'; ctx.fillRect(fruit[i][0] - 4, fruit[i][1] - 10, 8, 3);
+    }
+  }
+
+  function drawRabbit() {
+    var x = s.x, y = s.y, R = C.BODY_R;
+    var tx = s.tx - x, ty = s.ty - y, tl = Math.sqrt(tx * tx + ty * ty) || 1, ux = tx / tl, uy = ty / tl;
+
+    // pestle: slim shaft, heavy rounded head at the working end
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#8a6240'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(x - ux * 14, y - uy * 14); ctx.lineTo(s.tx - ux * 6, s.ty - uy * 6); ctx.stroke();
+    ctx.strokeStyle = '#c79a66'; ctx.lineWidth = C.TIP_R * 2;
+    ctx.beginPath(); ctx.moveTo(s.tx - ux * 18, s.ty - uy * 18); ctx.lineTo(s.tx, s.ty); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,236,200,.55)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(s.tx - ux * 16 + uy * 4, s.ty - uy * 16 - ux * 4); ctx.lineTo(s.tx - ux * 3 + uy * 4, s.ty - uy * 3 - ux * 4); ctx.stroke();
+
+    ctx.save();
+    ctx.translate(x, y + R);
+    ctx.scale(1 + squash * 0.6, 1 - squash);
+    ctx.translate(0, -R);
+
+    // ears lean against the motion
+    for (var e = -1; e <= 1; e += 2) {
+      ctx.save();
+      ctx.translate(e * 8, -R + 5);
+      ctx.rotate(e * 0.2 + ear);
+      ctx.fillStyle = '#f7f3e8'; ctx.beginPath(); ctx.ellipse(0, -17, 6.5, 19, 0, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = '#e7a3ab'; ctx.beginPath(); ctx.ellipse(0, -16, 2.8, 12, 0, 0, 6.2832); ctx.fill();
+      ctx.restore();
+    }
+    // tail, body
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(-look * (R - 2), 9, 6.5, 0, 6.2832); ctx.fill();
+    var bg = ctx.createRadialGradient(-6, -8, 4, 0, 0, R);
+    bg.addColorStop(0, '#fffdf6'); bg.addColorStop(1, '#ddd9e6');
+    ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(0, 0, R, 0, 6.2832); ctx.fill();
+    // face turns toward the pestle
+    var fx = look * 5;
+    ctx.fillStyle = '#1a2150';
+    ctx.beginPath(); ctx.arc(fx - 7, -5, 2.6, 0, 6.2832); ctx.arc(fx + 7, -5, 2.6, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#e7a3ab';
+    ctx.beginPath(); ctx.ellipse(fx, 1, 2.6, 1.9, 0, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = 'rgba(231,163,171,.45)';
+    ctx.beginPath(); ctx.arc(fx - 12, 3, 3.6, 0, 6.2832); ctx.arc(fx + 12, 3, 3.6, 0, 6.2832); ctx.fill();
+    ctx.restore();
+
+    // paws on the shaft
+    ctx.fillStyle = '#f7f3e8';
+    ctx.beginPath(); ctx.arc(x + ux * 20, y + uy * 20, 5.5, 0, 6.2832); ctx.arc(x + ux * 31, y + uy * 31, 5.5, 0, 6.2832); ctx.fill();
+  }
+
+  function mix(a, b, t) { return Math.round(a + (b - a) * t); }
+
+  function drawSky(time) {
+    var k = Math.max(0, Math.min(1, -cam.y / 3400));
+    var g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, 'rgb(' + mix(18, 6, k) + ',' + mix(25, 9, k) + ',' + mix(72, 34, k) + ')');
+    g.addColorStop(1, 'rgb(' + mix(64, 20, k) + ',' + mix(58, 30, k) + ',' + mix(112, 84, k) + ')');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+    // stars drift slowly as the camera climbs
+    var fieldH = H * 2.2, oy = (-cam.y * 0.12 * sc) % fieldH, ox = -cam.x * 0.05 * sc;
+    for (var i = 0; i < stars.length; i++) {
+      var st = stars[i];
+      var sx = ((st.x * W * 1.3 + ox) % (W * 1.3) + W * 1.3) % (W * 1.3) - W * 0.15;
+      var sy = ((st.y * fieldH + oy) % fieldH + fieldH) % fieldH - fieldH * 0.25;
+      if (sy < -4 || sy > H + 4) continue;
+      var tw = reduceMotion ? 0.8 : 0.6 + 0.4 * Math.sin(time * 1.3 + st.ph);
+      ctx.globalAlpha = (0.3 + 0.7 * k) * tw;
+      ctx.fillStyle = st.warm ? '#f6e3a1' : '#dfe5fa';
+      ctx.fillRect(sx, sy, st.size, st.size);
+    }
+    ctx.globalAlpha = 1;
+
+    // two far ridgelines near the ground
+    for (var layer = 0; layer < 2; layer++) {
+      var par = layer ? 0.42 : 0.26, base = H / 2 + (140 - cam.y * par) * sc - (layer ? 0 : 60 * sc);
+      if (base - 260 * sc > H) continue;
+      ctx.fillStyle = layer ? '#10153b' : '#141a45';
+      ctx.beginPath(); ctx.moveTo(0, H + 2);
+      for (var px = 0; px <= W + 24; px += 24) {
+        var wx = px / sc + cam.x * par + layer * 400;
+        var hgt = 120 + Math.sin(wx * 0.004 + layer) * 70 + Math.sin(wx * 0.011 + 2 * layer) * 34 + Math.sin(wx * 0.027) * 10;
+        ctx.lineTo(px, base - hgt * sc);
+      }
+      ctx.lineTo(W + 24, H + 2); ctx.closePath(); ctx.fill();
+    }
+  }
+
+  function draw(time) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawSky(time);
+
+    ctx.save();
+    ctx.translate(W / 2, H / 2); ctx.scale(sc, sc); ctx.translate(-cam.x, -cam.y);
+    var vw = W / sc, vh = H / sc, x0 = cam.x - vw / 2 - 260, x1 = cam.x + vw / 2 + 260, y0 = cam.y - vh / 2 - 700, y1 = cam.y + vh / 2 + 300;
+
+    drawBackdrop();
+    for (var i = 0; i < polys.length; i++) {
+      var p = polys[i];
+      if (p.maxX < x0 || p.minX > x1 || p.maxY < y0 || p.minY > y1) continue;
+      drawPoly(p);
+    }
+    drawFruit();
+
+    for (i = 0; i < particles.length; i++) {
+      var q = particles[i], a = 1 - q.t / q.life;
+      ctx.fillStyle = q.col + (0.5 * a).toFixed(3) + ')';
+      ctx.beginPath(); ctx.arc(q.x, q.y, 2 + 3 * (1 - a), 0, 6.2832); ctx.fill();
+    }
+
+    drawRabbit();
+
+    // where the hand is asking the pestle to go
+    if (running) {
+      var al = Math.sqrt(aim.x * aim.x + aim.y * aim.y) || 1, m = Math.min(al, C.POLE_MAX) / al;
+      ctx.strokeStyle = 'rgba(246,227,161,.5)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(s.x + aim.x * m, s.y + aim.y * m, 5, 0, 6.2832); ctx.stroke();
+    }
+    ctx.restore();
+
+    // vignette
+    var vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.45, W / 2, H / 2, Math.max(W, H) * 0.8);
+    vg.addColorStop(0, 'rgba(6,8,26,0)'); vg.addColorStop(1, 'rgba(6,8,26,.55)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+  }
+
+  // ------------------------------------------------------------------ loop
+
+  var last = 0;
+  function frame(now) {
+    var dt = Math.min(0.05, (now - last) / 1000 || 0);
+    last = now;
+    if (running && !document.hidden) tick(dt);
+
+    // ears and face follow the motion even on the title card
+    var earTarget = Math.max(-0.7, Math.min(0.7, -s.vx * 0.0016));
+    earV += ((earTarget - ear) * 90 - earV * 9) * dt; ear += earV * dt;
+    if (Math.abs(s.dx) > 14) look = s.dx > 0 ? 1 : -1;
+    squash *= Math.exp(-dt * 9);
+    for (var i = particles.length - 1; i >= 0; i--) {
+      var q = particles[i];
+      q.t += dt; q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 160 * dt;
+      if (q.t >= q.life) particles.splice(i, 1);
+    }
+
+    cameraTarget(_ct);
+    var f = reduceMotion ? 1 : 1 - Math.exp(-dt * 7);
+    cam.x += (_ct.x - cam.x) * f; cam.y += (_ct.y - cam.y) * f;
+
+    draw(now / 1000);
+    updateHud();
+    requestAnimationFrame(frame);
+  }
+
+  // ------------------------------------------------------------------ boot
+
+  function start(hotData) {
+    if (!(hotData && restore(hotData))) restore(loadSaved());
+    setSoundButton();
+    resize(); snapCamera();
+    openIntro();
+    requestAnimationFrame(function (t) { last = t; frame(t); });
+  }
+
+  window.addEventListener('resize', resize);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) save(); });
+  window.addEventListener('pagehide', save);
+
+  var hot = window.claude && window.claude.hot;
+  if (hot && hot.snapshot) hot.snapshot(snapshot);
+  if (hot && hot.ready) hot.ready(start);
+  else start(hot && hot.data ? hot.data : null);
+})();
