@@ -110,7 +110,8 @@ function walkTo(x, tol) {
 function climb(edgeX, topH, dir) {
   run(() => [0, 40], 0.4);                               // pestle overhead first, clear of everything
   tipTo(edgeX - dir * 14, topH + 24, 0.7);               // up past the corner
-  if (!plant(edgeX + dir * 14, topH + 2, 0.6) || tipH() < topH) return 'could not hook';
+  tipTo(edgeX + dir * 4, topH + 26, 0.3);                // a little way in over the ledge
+  if (!plant(edgeX + dir * 18, topH + 2, 0.6) || tipH() < topH) return 'could not hook';
   carry(edgeX - dir * 30, topH + C.BODY_R + 34);         // up close beside the ledge
   if (H() < topH + C.BODY_R) return 'could not pull up';
   carry(s.tx + dir * 20, topH + C.BODY_R + 30);          // lean in over the ledge
@@ -131,7 +132,7 @@ const route = [
   ['소나무 가지 3', 975, 1000, 560, 1],
   ['바위 턱', 1012, 950, 660, -1],
   ['석등', 800, 770, 780, -1],
-  ['처마', 722, 668, 884, -1, 22],
+  ['처마', 722, 668, 876, -1, 22],
   'roof',
   ['감나무 가지 1', 360, 300, 1080, -1, 26],
   ['감나무 가지 2', 172, 210, 1180, 1],

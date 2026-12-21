@@ -20,13 +20,13 @@
     POLE_MAX: 128,   // longest reach
     G: 1300,         // gravity, units/s^2
     K: 1100,         // pestle spring stiffness (acceleration per unit of error)
-    DAMP: 60,        // pestle spring damping
+    DAMP: 50,        // pestle spring damping (lower = the rabbit carries more of its swing)
     A_MAX: 7500,     // cap on pestle acceleration
     TIP_SPEED: 1500, // how fast the tip may swing through the air
-    TIP_SPEED_LOAD: 440, // ...and how fast while it is bearing weight
+    TIP_SPEED_LOAD: 540, // ...and how fast while it is bearing weight
     TIP_FOLLOW: 26,  // pointer-follow smoothing rate, 1/s
-    TIP_MU: 1.0,     // pestle grip on terrain
-    BODY_MU: 0.6,    // default rabbit friction on terrain
+    TIP_MU: 0.92,    // pestle grip on terrain
+    BODY_MU: 0.48,   // default rabbit friction on terrain
     V_MAX: 1900,     // speed cap
     DT: 1 / 240,     // fixed physics step
     UNITS_PER_M: 30
