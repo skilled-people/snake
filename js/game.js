@@ -69,6 +69,70 @@
     if (!d || typeof d !== 'object') return;
     for (var g in LOOKS) if (typeof d[g] === 'string') skin[g] = lookItem(g, d[g]).id;
   }
+  // A picture the player uploads is worn on the rabbit's round body. It is
+  // shrunk in the browser and kept only in this browser's storage.
+  var PHOTO_KEY = 'moonrabbit.photo.v1';
+  var photo = { src: null, zoom: 1, ox: 0, oy: 0, face: false };
+  var photoImg = null;            // an <img> or <canvas> ready to draw, or null
+
+  function clampPhoto() {
+    photo.zoom = Math.max(1, Math.min(3, +photo.zoom || 1));
+    if (!photoImg) return;
+    var w = photoImg.naturalWidth || photoImg.width, h = photoImg.naturalHeight || photoImg.height, m = Math.min(w, h) || 1;
+    var limX = (w / m) * photo.zoom - 1, limY = (h / m) * photo.zoom - 1;   // in body radii
+    photo.ox = Math.max(-limX, Math.min(limX, +photo.ox || 0));
+    photo.oy = Math.max(-limY, Math.min(limY, +photo.oy || 0));
+  }
+  function savePhoto() {
+    try {
+      if (photo.src) localStorage.setItem(PHOTO_KEY, JSON.stringify(photo));
+      else localStorage.removeItem(PHOTO_KEY);
+      return true;
+    } catch (e) { return false; }
+  }
+  function loadPhoto() {
+    var d = null;
+    try { d = JSON.parse(localStorage.getItem(PHOTO_KEY) || 'null'); } catch (e) { d = null; }
+    if (!d || typeof d.src !== 'string' || d.src.indexOf('data:image/') !== 0) return;
+    var img = new Image();
+    img.onload = function () {
+      photo = { src: d.src, zoom: d.zoom, ox: d.ox, oy: d.oy, face: !!d.face };
+      photoImg = img; clampPhoto();
+      if (!$('dress').hidden) syncDress();
+    };
+    img.src = d.src;
+  }
+  function photoMsg(text) { $('photoMsg').textContent = text; }
+
+  function readPhoto(file) {
+    if (!file) return;
+    if (file.type && !/^image\//.test(file.type)) { photoMsg('이미지 파일이 아닙니다. PNG, JPG, WEBP, GIF 가운데 골라 주세요.'); return; }
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      var k = Math.min(1, 320 / Math.max(img.naturalWidth, img.naturalHeight));
+      var cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(img.naturalWidth * k)); cv.height = Math.max(1, Math.round(img.naturalHeight * k));
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      var data = '';
+      try {
+        data = cv.toDataURL('image/webp', 0.9);
+        if (data.indexOf('data:image/webp') !== 0) data = cv.toDataURL('image/png');
+      } catch (e) { data = ''; }
+      photo = { src: data || null, zoom: 1, ox: 0, oy: 0, face: photo.face };
+      photoImg = cv; clampPhoto();
+      photoMsg(data && savePhoto()
+        ? '미리보기를 끌어 위치를 맞추고, 크기 막대로 키워 보세요.'
+        : '이미지를 입혔지만 이 브라우저에 저장하지는 못했습니다. 새로 고치면 사라집니다.');
+      syncDress();
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      photoMsg('이 파일은 이미지로 읽을 수 없습니다. 다른 PNG나 JPG를 골라 주세요.');
+    };
+    img.src = url;
+  }
+
   function saveSkin() {
     try { localStorage.setItem(LOOK_KEY, JSON.stringify(skin)); } catch (e) { /* storage may be unavailable */ }
   }
@@ -181,15 +245,31 @@
       pointer.touch = true;
     } else {
       pointer.touch = false;
-      keyMode = false;   // the mouse takes over again as soon as it moves
+      // The mouse takes over again once it really moves. Browsers also send
+      // "moves" for a mouse that is lying still, so ignore anything tiny.
+      if (keyMode && Math.abs(e.clientX - keyAnchor.x) + Math.abs(e.clientY - keyAnchor.y) > 10) keyMode = false;
     }
     pointer.x = e.clientX; pointer.y = e.clientY; pointer.known = true;
   });
 
-  var AIM_KEYS = {
-    ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
-    KeyA: [-1, 0], KeyD: [1, 0], KeyW: [0, -1], KeyS: [0, 1]
+  // Aim keys. A key is recognised by its position on the keyboard, then by the
+  // character it types (so WASD still works while typing Korean, where W A S D
+  // arrive as ㅈ ㅁ ㄴ ㅇ), then by its old numeric code.
+  var DIRS = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
+  var DIR_BY_CODE = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', KeyA: 'left', KeyD: 'right', KeyW: 'up', KeyS: 'down' };
+  var DIR_BY_KEY = {
+    arrowleft: 'left', arrowright: 'right', arrowup: 'up', arrowdown: 'down', left: 'left', right: 'right', up: 'up', down: 'down',
+    a: 'left', d: 'right', w: 'up', s: 'down', 'ㅁ': 'left', 'ㅇ': 'right', 'ㅈ': 'up', 'ㅉ': 'up', 'ㄴ': 'down'
   };
+  var DIR_BY_NUM = { 37: 'left', 38: 'up', 39: 'right', 40: 'down', 65: 'left', 68: 'right', 87: 'up', 83: 'down' };
+  function aimDir(e) {
+    return DIR_BY_CODE[e.code] || DIR_BY_KEY[String(e.key || '').toLowerCase()] || DIR_BY_NUM[e.keyCode] || null;
+  }
+  function keyIs(e, code, latin, jamo) {
+    var k = String(e.key || '').toLowerCase();
+    return e.code === code || k === latin || k === jamo;
+  }
+  var keyAnchor = { x: 0, y: 0 };   // where the mouse lay when the keyboard took over
 
   function clampAim(max) {
     var l = Math.sqrt(aim.x * aim.x + aim.y * aim.y);
@@ -199,7 +279,7 @@
   // Held keys slide the aim point around the rabbit. Shift slows it for careful placement.
   function keyAim(dt) {
     var kx = 0, ky = 0;
-    for (var code in AIM_KEYS) if (keys[code]) { kx += AIM_KEYS[code][0]; ky += AIM_KEYS[code][1]; }
+    for (var d in DIRS) if (keys[d]) { kx += DIRS[d][0]; ky += DIRS[d][1]; }
     if (!kx && !ky) return;
     var l = Math.sqrt(kx * kx + ky * ky), sp = (keys.shift ? 150 : 460) * dt;
     aim.x += (kx / l) * sp; aim.y += (ky / l) * sp;
@@ -307,8 +387,10 @@
     running = false;
   }
 
+  function focusGame() { try { canvas.focus({ preventScroll: true }); } catch (e) { /* older browsers */ } }
+
   $('btnStart').addEventListener('click', function () {
-    $('intro').hidden = true; running = true; initAudio();
+    $('intro').hidden = true; running = true; initAudio(); focusGame();
     if (game.zoneSeen === 0 && -s.y < 200) announceZone(0);
   });
   $('btnFresh').addEventListener('click', function () {
@@ -325,24 +407,27 @@
   window.addEventListener('keydown', function (e) {
     keys.shift = e.shiftKey;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (AIM_KEYS[e.code]) {
+    var tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;   // sliders and pickers keep their own keys
+    var dir = aimDir(e);
+    if (dir) {
       if (!running) return;                      // leave arrows alone while a card is open
-      if (!keyMode) { keyMode = true; clampAim(C.POLE_MAX); }
-      keys[e.code] = true;
+      if (!keyMode) { keyMode = true; keyAnchor.x = pointer.x; keyAnchor.y = pointer.y; clampAim(C.POLE_MAX); }
+      keys[dir] = true;
       e.preventDefault();
       return;
     }
     if (e.repeat) return;
-    if (e.code === 'KeyR') askRestart();
-    else if (e.code === 'KeyM') $('btnSound').click();
-    else if (e.code === 'KeyC') { if ($('dress').hidden) openDress(); else closeDress(); }
-    else if (e.code === 'Escape') {
+    if (keyIs(e, 'KeyR', 'r', 'ㄱ')) askRestart();
+    else if (keyIs(e, 'KeyM', 'm', 'ㅡ')) $('btnSound').click();
+    else if (keyIs(e, 'KeyC', 'c', 'ㅊ')) { if ($('dress').hidden) openDress(); else closeDress(); }
+    else if (e.code === 'Escape' || e.key === 'Escape') {
       if (!$('dress').hidden) closeDress();
       else if ($('intro').hidden) openIntro();
       else $('btnStart').click();
     }
   });
-  window.addEventListener('keyup', function (e) { keys.shift = e.shiftKey; if (AIM_KEYS[e.code]) keys[e.code] = false; });
+  window.addEventListener('keyup', function (e) { keys.shift = e.shiftKey; var dir = aimDir(e); if (dir) keys[dir] = false; });
   window.addEventListener('blur', function () { keys = {}; });
 
   // ---------------------------------------------------------- dressing up
@@ -358,7 +443,7 @@
     halo.addColorStop(0, 'rgba(246,227,161,.28)'); halo.addColorStop(1, 'rgba(246,227,161,0)');
     g.fillStyle = halo; g.fillRect(0, 0, size, size);
     g.save();
-    g.translate(size * 0.42, size * 0.66); g.scale(size / 112, size / 112);
+    g.translate(size * 0.42, size * 0.66); g.scale(size / PREVIEW_UNITS, size / PREVIEW_UNITS);
     drawRabbitOn(g, 0, 0, 30, -27, -0.08, 1, 0);
     g.restore();
   }
@@ -370,8 +455,57 @@
         if (b) b.setAttribute('aria-pressed', skin[g] === id ? 'true' : 'false');
       }
     }
+    var has = !!photoImg;
+    $('photoZoom').disabled = !has; $('photoZoom').value = String(photo.zoom);
+    $('photoFace').disabled = !has; $('photoFace').checked = !!photo.face;
+    $('photoClear').hidden = !has;
+    $('preview').style.cursor = has ? 'grab' : 'default';
     renderPreview();
   }
+
+  var PREVIEW_UNITS = 112;        // how many world units the preview shows across
+
+  $('photoFile').addEventListener('change', function () {
+    var f = this.files && this.files[0];
+    this.value = '';
+    readPhoto(f);
+  });
+  $('photoClear').addEventListener('click', function () {
+    photo = { src: null, zoom: 1, ox: 0, oy: 0, face: photo.face }; photoImg = null;
+    savePhoto(); photoMsg('이미지를 뺐습니다.'); syncDress();
+  });
+  $('photoZoom').addEventListener('input', function () { photo.zoom = +this.value; clampPhoto(); renderPreview(); });
+  $('photoZoom').addEventListener('change', savePhoto);
+  $('photoFace').addEventListener('change', function () { photo.face = this.checked; savePhoto(); renderPreview(); });
+
+  // drag the preview to slide the picture around inside the body
+  (function () {
+    var cv = $('preview'), drag = null;
+    cv.addEventListener('pointerdown', function (e) {
+      if (!photoImg) return;
+      drag = { x: e.clientX, y: e.clientY };
+      try { cv.setPointerCapture(e.pointerId); } catch (err) { /* not fatal */ }
+      e.preventDefault();
+    });
+    cv.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var unit = ((cv.clientWidth || 200) / PREVIEW_UNITS) * C.BODY_R;
+      photo.ox += (e.clientX - drag.x) / unit; photo.oy += (e.clientY - drag.y) / unit;
+      drag.x = e.clientX; drag.y = e.clientY;
+      clampPhoto(); renderPreview();
+    });
+    function end() { if (drag) { drag = null; savePhoto(); } }
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', end);
+  })();
+
+  // a picture can also be dropped anywhere on the card
+  $('dress').addEventListener('dragover', function (e) { e.preventDefault(); });
+  $('dress').addEventListener('drop', function (e) {
+    e.preventDefault();
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) readPhoto(f);
+  });
 
   (function buildDress() {
     var host = $('dressOptions');
@@ -405,7 +539,8 @@
   }
   function closeDress() {
     $('dress').hidden = true;
-    if (dressFromIntro) openIntro(); else running = true;
+    savePhoto();
+    if (dressFromIntro) openIntro(); else { running = true; focusGame(); }
   }
 
   $('btnDress').addEventListener('click', openDress);
@@ -782,6 +917,18 @@
     bg.addColorStop(0, fur.a); bg.addColorStop(1, fur.b);
     g.fillStyle = bg; g.beginPath(); g.arc(0, 0, R, 0, 6.2832); g.fill();
 
+    if (photoImg) {
+      // the uploaded picture, cut to the round body
+      var pw = photoImg.naturalWidth || photoImg.width, ph = photoImg.naturalHeight || photoImg.height, pm = Math.min(pw, ph) || 1;
+      var dw = 2 * R * photo.zoom * (pw / pm), dh = 2 * R * photo.zoom * (ph / pm);
+      g.save();
+      g.beginPath(); g.arc(0, 0, R, 0, 6.2832); g.clip();
+      g.drawImage(photoImg, -dw / 2 + photo.ox * R, -dh / 2 + photo.oy * R, dw, dh);
+      g.restore();
+      g.strokeStyle = fur.b; g.lineWidth = 1.5;
+      g.beginPath(); g.arc(0, 0, R - 0.75, 0, 6.2832); g.stroke();
+    }
+
     if (skin.extra === 'scarf') {
       g.save();
       g.beginPath(); g.arc(0, 0, R, 0, 6.2832); g.clip();
@@ -796,6 +943,7 @@
 
     // face turns toward the pestle
     var fx = dir * 5;
+    if (!photoImg || photo.face) {
     g.fillStyle = fur.eye; g.strokeStyle = fur.eye; g.lineWidth = 1.9; g.lineCap = 'round';
     if (skin.face === 'smile') {
       g.beginPath(); g.arc(fx - 7, -3.5, 3, Math.PI, 6.2832); g.stroke();
@@ -815,6 +963,7 @@
     g.globalAlpha = 0.45;
     g.beginPath(); g.arc(fx - 12, 3, 3.6, 0, 6.2832); g.arc(fx + 12, 3, 3.6, 0, 6.2832); g.fill();
     g.globalAlpha = 1;
+    }
 
     if (skin.extra === 'glasses') {
       g.strokeStyle = fur.eye; g.lineWidth = 1.6;
@@ -954,6 +1103,7 @@
   function start(hotData) {
     try { setSkin(JSON.parse(localStorage.getItem(LOOK_KEY) || 'null')); } catch (e) { /* keep the default look */ }
     if (hotData && hotData.skin) setSkin(hotData.skin);
+    loadPhoto();
     if (!(hotData && restore(hotData))) restore(loadSaved());
     setSoundButton();
     resize(); snapCamera();

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>달토끼 귀가길</title>
-<meta name="claude:search" content="달토끼 귀가길은 마우스나 방향키로 절굿공이를 휘둘러 바위, 기와지붕, 돌탑, 연과 풍등, 구름을 딛고 달까지 올라가는 물리 등반 게임입니다. 저장 지점이 없어 떨어지면 다시 올라와야 합니다. 남색 밤하늘에 금빛 초승달이 떠 있는 한 화면짜리 캔버스 게임이며, 흔히 항아리 게임이라고 부르는 장르와 비슷한 조작감입니다. 토끼의 털 색, 귀, 표정, 장식과 공이 색을 직접 꾸밀 수 있습니다.">
+<meta name="claude:search" content="달토끼 귀가길은 마우스나 방향키로 절굿공이를 휘둘러 바위, 기와지붕, 돌탑, 연과 풍등, 구름을 딛고 달까지 올라가는 물리 등반 게임입니다. 저장 지점이 없어 떨어지면 다시 올라와야 합니다. 남색 밤하늘에 금빛 초승달이 떠 있는 한 화면짜리 캔버스 게임이며, 흔히 항아리 게임이라고 부르는 장르와 비슷한 조작감입니다. 토끼의 털 색, 귀, 표정, 장식과 공이 색을 고르고 내 이미지를 올려 몸통에 입힐 수 있습니다.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Song+Myung&display=swap" rel="stylesheet">
@@ -35,7 +35,7 @@
     -webkit-user-select: none; user-select: none;
     -webkit-tap-highlight-color: transparent;
   }
-  canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+  canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; outline: none; }
 
   /* ---- HUD ---- */
   .hud { position: fixed; top: 18px; left: 20px; display: flex; flex-direction: column; gap: 2px; pointer-events: none; text-shadow: 0 1px 10px rgba(10, 14, 42, .9); }
@@ -73,9 +73,9 @@
   .toast.show { opacity: .95; }
 
   /* ---- cards ---- */
-  .veil { position: fixed; inset: 0; display: flex; align-items: center; justify-content: flex-start; padding: 16px clamp(16px, 8vw, 120px); background: linear-gradient(90deg, rgba(10, 14, 42, .86) 0%, rgba(10, 14, 42, .55) 48%, rgba(10, 14, 42, 0) 80%); overflow-y: auto; }
+  .veil { position: fixed; inset: 0; display: flex; align-items: flex-start; justify-content: flex-start; padding: 16px clamp(16px, 8vw, 120px); background: linear-gradient(90deg, rgba(10, 14, 42, .86) 0%, rgba(10, 14, 42, .55) 48%, rgba(10, 14, 42, 0) 80%); overflow-y: auto; }
   .veil[hidden] { display: none; }
-  .card { max-width: 430px; display: flex; flex-direction: column; gap: 16px; }
+  .card { max-width: 430px; margin-block: auto; display: flex; flex-direction: column; gap: 16px; }
   .card h1 { margin: 0; font-family: var(--font-display); font-weight: 400; font-size: clamp(44px, 9vw, 72px); line-height: 1.08; letter-spacing: .04em; color: var(--moon); text-wrap: balance; }
   .card h1 em { font-style: normal; color: var(--paper); }
   .card p { margin: 0; color: var(--paper); max-width: 34em; }
@@ -92,7 +92,21 @@
   .card h2 { margin: 0; font-family: var(--font-display); font-weight: 400; font-size: 34px; letter-spacing: .06em; color: var(--moon); }
   .dress-body { display: flex; flex-wrap: wrap; gap: 18px 26px; align-items: flex-start; }
   #preview { width: 200px; height: 200px; flex: none; border: 1px solid rgba(174, 183, 220, .25); border-radius: 50%; background: rgba(26, 33, 80, .6); }
-  #dressOptions { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+  #preview { touch-action: none; }
+  .dress-col { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+  #dressOptions { display: flex; flex-direction: column; gap: 12px; }
+  .opt.photo { align-items: start; padding-top: 12px; border-top: 1px solid rgba(174, 183, 220, .2); }
+  .photo-tools { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+  .photo-tools .line { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; color: var(--mist); font-size: 14px; }
+  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .filebtn { cursor: pointer; color: var(--paper); background: rgba(26, 33, 80, .72); border: 1px solid var(--moon); padding: 6px 14px; border-radius: 3px; }
+  .filebtn:hover { background: rgba(246, 227, 161, .16); }
+  #photoFile:focus-visible + .filebtn { outline: 2px solid var(--moon); outline-offset: 2px; }
+  input[type="range"] { accent-color: var(--moon); width: 130px; max-width: 100%; }
+  input[type="checkbox"] { accent-color: var(--moon); width: 16px; height: 16px; margin: 0; color-scheme: dark; }
+  .pair { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+  input:disabled { opacity: .4; }
+  #photoMsg { margin: 0; font-size: 13px; color: var(--mist); min-height: 1.5em; }
   .opt { display: grid; grid-template-columns: 5.2em 1fr; align-items: center; gap: 8px; }
   .opt-label { color: var(--mist); font-size: 14px; }
   .opt-row { display: flex; flex-wrap: wrap; gap: 7px; }
@@ -116,7 +130,7 @@
 </style>
 </head>
 <body>
-<canvas id="view" aria-label="게임 화면: 달토끼가 절굿공이로 밤 풍경을 오릅니다"></canvas>
+<canvas id="view" tabindex="0" aria-label="게임 화면: 달토끼가 절굿공이로 밤 풍경을 오릅니다"></canvas>
 
 <div class="hud" aria-live="off">
   <div class="name">달토끼 귀가길</div>
@@ -144,7 +158,7 @@
     <h1>달토끼<br><em>귀가길</em></h1>
     <p>방아를 찧다 달에서 굴러떨어진 토끼가 있습니다. 손에 남은 건 절굿공이 하나. 이걸로 땅을 짚고, 턱에 걸고, 몸을 밀어 올려 달까지 돌아가세요.</p>
     <ol>
-      <li><span><b>마우스나 트랙패드를 움직이면</b> 토끼가 그쪽으로 절굿공이를 뻗습니다. 마우스가 없으면 <b>방향키나 WASD</b>로 공이 끝을 옮기고(Shift를 누르면 천천히), 터치 화면에서는 아무 데나 대고 끌면 됩니다.</span></li>
+      <li><span><b>마우스나 트랙패드를 움직이면</b> 토끼가 그쪽으로 절굿공이를 뻗습니다. 마우스가 없으면 <b>방향키나 WASD</b>로 공이 끝을 옮기고(Shift를 누르면 천천히, 한글 입력 상태여도 됩니다), 터치 화면에서는 아무 데나 대고 끌면 됩니다.</span></li>
       <li><span><b>공이로 바닥을 누르면</b> 몸이 떠오르고, <b>턱에 걸고 당기면</b> 몸이 딸려 올라갑니다. 천천히 움직일수록 정확합니다.</span></li>
       <li><span><b>저장 지점은 없습니다.</b> 떨어지면 떨어진 곳에서 다시 올라옵니다. 달까지는 108 m입니다.</span></li>
     </ol>
@@ -162,7 +176,26 @@
     <h2>토끼 꾸미기</h2>
     <div class="dress-body">
       <canvas id="preview" aria-label="지금 고른 토끼 모습"></canvas>
-      <div id="dressOptions"></div>
+      <div class="dress-col">
+        <div id="dressOptions"></div>
+        <div class="opt photo">
+          <div class="opt-label" id="photoLabel">내 그림</div>
+          <div class="photo-tools" role="group" aria-labelledby="photoLabel">
+            <div class="line">
+              <input type="file" id="photoFile" class="vh" accept="image/png,image/jpeg,image/webp,image/gif">
+              <label class="filebtn" for="photoFile">이미지 올리기</label>
+              <button type="button" id="photoClear" hidden>이미지 빼기</button>
+            </div>
+            <div class="line">
+              <span class="pair"><label for="photoZoom">크기</label>
+              <input type="range" id="photoZoom" min="1" max="3" step="0.05" value="1" disabled></span>
+              <span class="pair"><input type="checkbox" id="photoFace" disabled>
+              <label for="photoFace">표정 겹쳐 그리기</label></span>
+            </div>
+            <p id="photoMsg" role="status">올린 이미지는 토끼 몸통에 둥글게 입혀집니다. 이 브라우저에만 저장되고 어디로도 보내지 않습니다.</p>
+          </div>
+        </div>
+      </div>
     </div>
     <div class="row">
       <button type="button" class="primary" id="btnDressDone">이대로 가기</button>
