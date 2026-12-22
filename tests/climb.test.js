@@ -97,7 +97,8 @@ function walkTo(x, tol) {
       ok = plant(s.x + dir * 30, h0 - 20, 0.5);
     }
     if (!ok) return false;
-    const stepX = s.x + dir * Math.min(Math.abs(dx), 60);
+    const left = x - s.x;                                 // planting can nudge the body, so measure again
+    const stepX = s.x + Math.sign(left) * Math.min(Math.abs(left), 60);
     carry(s.x, h0 + 20);
     carry(stepX, h0 + 20);
     rest(0.5);
@@ -123,7 +124,7 @@ function climb(edgeX, topH, dir) {
 }
 
 // Route: [label, standX (where to stand before the move), edgeX, topH, dir, tolerance]
-const route = [
+const lower = [
   ['바위 1', 330, 398, 70, 1],
   ['바위 2', 498, 534, 150, 1],
   ['돌담', 735, 760, 230, 1],
@@ -140,26 +141,60 @@ const route = [
   ['탑 기단', 730, 760, 1290, 1],
   ['탑 1층', 766, 790, 1396, 1],
   ['탑 2층', 794, 810, 1502, 1],
-  ['탑 3층', 816, 835, 1608, 1],
-  ['연 1', 840, 750, 1690, -1],
-  ['풍등 1', 656, 590, 1780, -1],
-  ['연 2', 526, 450, 1860, -1],
-  ['풍등 2', 356, 290, 1950, -1],
-  ['연 3', 284, 350, 2050, 1],
-  ['풍등 3', 444, 500, 2140, 1],
-  ['연 4', 564, 650, 2220, 1],
-  ['풍등 4', 744, 815, 2310, 1],
-  ['구름 1', 879, 947, 2400, 1],
+  ['탑 3층', 816, 835, 1608, 1]
+];
+// Zone 4, two ways up to the first cloud.
+const kites = [
+  ['연 1', 840, 770, 1690, -1],
+  ['풍등 1', 636, 600, 1780, -1],
+  ['연 2', 496, 460, 1860, -1],
+  ['풍등 2', 336, 300, 1950, -1],
+  ['연 3', 294, 360, 2050, 1],
+  ['풍등 3', 484, 520, 2140, 1],
+  ['연 4', 624, 660, 2220, 1],
+  ['풍등 4', 784, 810, 2310, 1],
+  ['구름 1', 914, 947, 2400, 1]
+];
+const cliffPath = [
+  ['까치 1', 868, 912, 1696, 1, 22],
+  ['벼랑 턱 1', 1014, 1072, 1784, 1],
+  ['까치 2', 1078, 1020, 1872, -1],
+  ['벼랑 턱 2', 1014, 1085, 1960, 1],
+  ['까치 3', 1091, 1033, 2048, -1],
+  ['벼랑 턱 3', 1027, 1098, 2136, 1],
+  ['까치 4', 1104, 1046, 2223, -1],
+  ['벼랑 턱 4', 1040, 1110, 2310, 1],
+  ['구름 1', 1116, 1043, 2400, -1]
+];
+// Zone 5, two ways from the first cloud to the eighth.
+const clouds = [
   ['구름 2', 952, 888, 2500, -1],
   ['구름 3', 737, 663, 2590, -1],
   ['구름 4', 517, 453, 2690, -1],
   ['구름 5', 266, 193, 2790, -1],
   ['구름 6', 188, 272, 2880, 1],
   ['구름 7', 423, 497, 2980, 1],
-  ['구름 8', 686, 717, 3080, 1],
+  ['구름 8', 686, 717, 3080, 1]
+];
+const sideClouds = [
+  ['샛구름 1', 1037, 1112, 2495, 1],
+  ['샛구름 2', 1118, 1043, 2592, -1],
+  ['샛구름 3', 1037, 1112, 2689, 1],
+  ['샛구름 4', 1118, 1043, 2786, -1],
+  ['샛구름 5', 1037, 1112, 2883, 1],
+  ['샛구름 6', 1118, 1038, 2980, -1],
+  ['구름 8', 968, 918, 3080, -1]
+];
+const top = [
   ['구름 9', 722, 628, 3170, -1],
   ['구름 10', 626, 712, 3262, 1],
   'moon'
+];
+const routes = [
+  ['연과 풍등 → 구름길', [].concat(lower, kites, clouds, top)],
+  ['벼랑길 → 샛구름', [].concat(lower, cliffPath, sideClouds, top)],
+  ['연과 풍등 → 샛구름', [].concat(lower, kites, sideClouds, top)],
+  ['벼랑길 → 구름길', [].concat(lower, cliffPath, clouds, top)]
 ];
 
 function fail(label, why) {
@@ -226,9 +261,16 @@ function leg(r) {
   return true;
 }
 
-run(() => [46, 8], 1);
-if (Math.abs(H() - C.BODY_R) > 1) fail('시작', 'does not rest on the ground');
-for (const r of route) if (!leg(r)) break;
+for (const [name, route] of routes) {
+  Object.assign(s, Sim.newState());
+  hand[0] = 60; hand[1] = 50; time = 0;
+  const before = failed;
+  run(() => [46, 8], 1);
+  if (Math.abs(H() - C.BODY_R) > 1) fail('시작', 'does not rest on the ground');
+  for (const r of route) if (!leg(r)) break;
+  if (failed === before) console.log(`PASS ${name}: reached the moon in ${time.toFixed(0)}s of game time.`);
+  else console.log(`     (on route ${name})`);
+}
 
 if (failed) { console.log(`\n${failed} failure(s)`); process.exit(1); }
-console.log(`Route climbed to the moon in ${time.toFixed(0)}s of game time.`);
+console.log('Every route reaches the moon.');

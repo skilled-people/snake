@@ -775,6 +775,36 @@
         ctx.moveTo(x + w * 0.67, y + 4); ctx.lineTo(x + w * 0.67, y + h - 4); ctx.stroke();
         ctx.fillStyle = 'rgba(255,250,225,.9)'; ctx.fillRect(x + 6, y, w - 12, 2.5);
         break;
+      case 'bird':
+        // a magpie holding still, wings spread flat; `face` is the way it looks
+        var f = p.face || 1, cx = x + w / 2;
+        ctx.fillStyle = '#27407e';                                                        // long tail trailing behind
+        ctx.beginPath();
+        ctx.moveTo(cx - f * 8, y + 5); ctx.lineTo(cx - f * (w / 2 + 30), y + 11);
+        ctx.lineTo(cx - f * (w / 2 + 26), y + 18); ctx.lineTo(cx - f * 8, y + 16); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#1d2452';                                                        // wings: flat on top, feathered below
+        ctx.beginPath();
+        ctx.moveTo(x, y); ctx.lineTo(x + w, y);
+        ctx.quadraticCurveTo(x + w * 0.8, y + h + 3, cx + 12, y + h);
+        ctx.lineTo(cx - 12, y + h);
+        ctx.quadraticCurveTo(x + w * 0.2, y + h + 3, x, y);
+        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#e9ecf8';                                                        // white wing patches and belly
+        for (i = -1; i <= 1; i += 2) {
+          ctx.beginPath();
+          ctx.moveTo(cx + i * (w / 2 - 3), y + 2.5); ctx.lineTo(cx + i * (w * 0.2), y + 2.5);
+          ctx.quadraticCurveTo(cx + i * (w * 0.3), y + h * 0.7, cx + i * (w / 2 - 3), y + 2.5);
+          ctx.fill();
+        }
+        ctx.beginPath(); ctx.ellipse(cx, y + h + 2, 10, 6, 0, 0, 6.2832); ctx.fill();
+        ctx.fillStyle = '#1d2452';
+        ctx.beginPath(); ctx.ellipse(cx + f * 3, y + h - 4, 14, 8, 0, 0, 6.2832); ctx.fill();   // body
+        ctx.beginPath(); ctx.arc(cx + f * 17, y + 12, 7, 0, 6.2832); ctx.fill();                // head, kept below the top
+        ctx.fillStyle = '#8f9bd0';
+        ctx.beginPath(); ctx.moveTo(cx + f * 23, y + 10); ctx.lineTo(cx + f * 31, y + 13); ctx.lineTo(cx + f * 23, y + 15); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#f6e3a1'; ctx.beginPath(); ctx.arc(cx + f * 19, y + 11, 1.4, 0, 6.2832); ctx.fill();
+        ctx.fillStyle = 'rgba(190,200,245,.7)'; ctx.fillRect(x + 5, y, w - 10, 2.5);
+        break;
       case 'cloud':
         ctx.fillStyle = 'rgba(174,183,220,.28)';                                          // soft belly, not solid
         ctx.beginPath();

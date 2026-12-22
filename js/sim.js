@@ -125,26 +125,51 @@
     rect('stone', 912, 1690, 16, 82, { sub: 'spire' });
 
     // Zone 4: 연과 풍등. Shield kites and sky lanterns hanging in the air.
-    rect('kite', 650, 1690, 100, 100, { hue: 0 });
-    rect('lamp', 520, 1780, 70, 84);
-    rect('kite', 350, 1860, 100, 100, { hue: 1 });
-    rect('lamp', 220, 1950, 70, 84);
-    rect('kite', 350, 2050, 100, 100, { hue: 2 });
-    rect('lamp', 500, 2140, 70, 84);
-    rect('kite', 650, 2220, 100, 100, { hue: 0 });
-    rect('lamp', 815, 2310, 70, 84);
+    // Broad tops with short hops between them, and paper that does not slip.
+    var paper = 0.6;
+    rect('kite', 630, 1690, 140, 100, { hue: 0, mu: paper });
+    rect('lamp', 490, 1780, 110, 84, { mu: paper });
+    rect('kite', 330, 1860, 130, 100, { hue: 1, mu: paper });
+    rect('lamp', 180, 1950, 120, 84, { mu: paper });
+    rect('kite', 360, 2050, 130, 100, { hue: 2, mu: paper });
+    rect('lamp', 520, 2140, 110, 84, { mu: paper });
+    rect('kite', 660, 2220, 130, 100, { hue: 0, mu: paper });
+    rect('lamp', 810, 2310, 110, 84, { mu: paper });
 
-    // Zone 5: 구름길.
-    cloud(935, 2400, 245);
+    // The other way up zone 4: 벼랑길. Rock ledges on the right cliff with
+    // magpies holding still between them. Shorter than the kites, and narrower.
+    function ledge(left, top) {
+      return add('rock', [[left, top], [1200, top], [1200, top - 70], [left + 14, top - 30], [left, top - 18]], { sub: 'ledge' });
+    }
+    rect('bird', 930, 1696, 90, 20, { face: 1 });      // perched against the pagoda's finial
+    ledge(1072, 1784);
+    rect('bird', 935, 1872, 85, 20, { face: -1 });
+    ledge(1085, 1960);
+    rect('bird', 945, 2048, 88, 20, { face: 1 });
+    ledge(1098, 2136);
+    rect('bird', 958, 2223, 88, 20, { face: -1 });
+    ledge(1110, 2310);
+
+    // Zone 5: 구름길. The first cloud is where both ways up zone 4 meet.
+    cloud(935, 2400, 120);
     cloud(720, 2500, 180);
     cloud(500, 2590, 175);
     cloud(250, 2690, 215);
     cloud(40, 2790, 165);
     cloud(260, 2880, 180);
     cloud(485, 2980, 215);
-    cloud(705, 3080, 195);
+    cloud(705, 3080, 225);
     cloud(500, 3170, 140);
     cloud(700, 3262, 100);
+
+    // The other way through the clouds: 샛구름, a tight ladder of small clouds
+    // up the right side that rejoins the main path three clouds below the moon.
+    cloud(1100, 2495, 95);
+    cloud(955, 2592, 100);
+    cloud(1100, 2689, 95);
+    cloud(955, 2786, 100);
+    cloud(1100, 2883, 95);
+    cloud(950, 2980, 100);
 
     // The moon: a crescent lying on its back, like a bowl.
     var mp = [], i, a;
