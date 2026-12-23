@@ -284,11 +284,32 @@ function firstStar() {
   return true;
 }
 
+// Up a slope, the way the roof is climbed: plant the pestle downhill, lift,
+// glide half a pace uphill, set down. o: the slope's two ends, which way is
+// up (u), and where on the top flat to finish.
+function slope(o) {
+  const surf = (x) => o.hs + (o.he - o.hs) * Math.max(0, Math.min(1, (x - o.xs) / (o.xe - o.xs)));
+  for (let k = 0; k < 40 && (o.endX - s.x) * o.u > 6; k++) {
+    run(() => [-o.u * 40, 50], 0.3);
+    if (!plant(s.x - o.u * 26, H() - 44, 0.6)) return fail('비탈', 'no footing');
+    carry(s.x, H() + 24, 90);
+    const nx = s.x + o.u * Math.min(52, (o.endX - s.x) * o.u);
+    carry(nx, surf(nx) + 25 + C.BODY_R, 90);
+    run((st) => [st.tx - st.x, 60], 0.3);
+    rest(0.3);
+  }
+  if (Math.abs(H() - (o.he + C.BODY_R)) > 3 || Math.abs(s.x - o.endX) > 30) return fail('비탈', 'did not reach the top of the slope');
+  if (VERBOSE) console.log(`ok   비탈  x=${s.x.toFixed(0)} h=${H().toFixed(0)} t=${time.toFixed(1)}s`);
+  return true;
+}
+
 function leg(r) {
   if (r === 'roof') { trace = TRACE === '지붕'; return roof(); }
   if (r === 'moon') { trace = TRACE === '달'; return moon(-1); }
   if (r === 'moonRight') { trace = TRACE === '달'; return moon(1); }
   if (r === 'firstStar') { trace = TRACE === '별 1'; return firstStar(); }
+  if (r[0] === 'skip') return true;                     // a place part-way up a slope: the next leg walks the lot
+  if (r[0] === 'ramp') { trace = TRACE === 'ramp'; return slope(r[1]); }
   if (r === 'realMoon') { trace = TRACE === '진짜 달'; return moon(-1, Sim.UPPER.off, Sim.LIFT, Sim.hasWon); }
   const [label, standX, edgeX, topH, dir, tol] = r;
   trace = TRACE !== '' && label === TRACE;
@@ -329,7 +350,7 @@ for (const [name, lowerRoute] of [routes[0], routes[4]]) {
   }
   if (failed === before && touched) fail('함정', `the climber set off ${touched} false step(s)`);
   if (failed === before) console.log(`PASS ${name} → 진짜 달: ${Sim.END_M} m in ${time.toFixed(0)}s of game time, ` +
-    `${Sim.UPPER.steps} steps above the moon, ${Sim.UPPER.traps} false steps left alone.`);
+    `${Sim.UPPER.steps} steps above the moon (${Sim.UPPER.feats} shafts and slopes), ${Sim.UPPER.traps} false steps left alone.`);
   else console.log(`     (on the long climb after ${name})`);
 }
 

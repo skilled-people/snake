@@ -125,7 +125,7 @@
     function inset(q) { return q.kind === 'cloud' ? 17 : 8; }     // how far in from an edge the climber stands
     function lip(q) { return q.kind === 'cloud' ? 12 : 0; }       // a cloud's flat top starts past its round corner
 
-    var cur = first, d = 1, run = 0, runLen = 2, i, turned;
+    var cur = first, d = 1, run = 0, runLen = 2, i, turned, extras = [];
     // Put q beside cur: straight on, or doubling back if `turn` (or if there
     // is no room the wanted way). Returns whether it doubled back.
     function place(q, turn) {
@@ -139,9 +139,77 @@
       }
       return turn;
     }
+    function topAt(i) { return i === n ? lastTop : Math.round(first.top + rise * i + (i % 2 ? 2 : -2)); }
+    // Record q as the next step of the way, reached going in direction d.
+    function step(q, didTurn) {
+      var en = d > 0 ? q.x : q.x + q.w;
+      legs.push([q.kind + ' ' + plats.length, Math.round((d > 0 ? cur.x + cur.w : cur.x) - d * inset(cur)), en + d * lip(q), q.top, d]);
+      q.dir = d; q.turned = didTurn;
+      plats.push(q);
+      cur = q;
+    }
+
+    // A stretch that goes straight up: two pillars with rungs sticking out of
+    // them by turns, left, right, left. The last rung lies across the top of
+    // its pillar, and the way goes on from there. Returns how many steps it
+    // used, or 0 if there is no room for it here.
+    function shaft(i) {
+      var m = 6, w = 112, P = 36, GAP = 59, d0 = d, j, q, tops = [];
+      var a0 = d0 > 0 ? cur.x + cur.w + 42 : cur.x - 42 - w;
+      var near = d0 > 0 ? a0 : a0 + w, far = d0 > 0 ? a0 + w : a0;    // inner and outer edge of the rungs on the way-in side
+      var other = near - d0 * (GAP + w);                              // outer edge of the rungs on the other side
+      var out = far + d0 * (P + 300), lim = other - d0 * P;
+      if (d0 > 0 ? out > XMAX || lim < WORLD.minX + 10 : out < XMIN || lim > WORLD.maxX - 10) return 0;
+      for (j = 0; j <= m; j++) {
+        q = { kind: 'stone', x: j % 2 ? (d0 > 0 ? other : other - w) : a0, w: w, top: topAt(i + j), t: 22, opt: { sub: 'rung' }, feat: true };
+        if (j === m) { q.w += P; if (d0 < 0) q.x -= P; }
+        if (j > 0) d = -d;
+        step(q, j > 0);
+        tops.push(q.top);
+      }
+      extras.push({ kind: 'stone', x: d0 > 0 ? far : far - P, w: P, top: tops[m] - 22, t: tops[m] - tops[0], opt: { sub: 'pillar' } });
+      extras.push({ kind: 'stone', x: d0 > 0 ? other - P : other, w: P, top: tops[m], t: tops[m] - tops[1] + 22, opt: { sub: 'pillar' } });
+      return m + 1;
+    }
+
+    // A stretch that goes up on the slant: a short flat to land on, a long
+    // slope (1 up for 2 across), and a flat at the top to leave from.
+    function slope(i) {
+      var k = 3, T0 = topAt(i), T1 = topAt(i + k), across = (T1 - T0) * 2, PAD0 = 70, PAD1 = 96, TH = 30, j, q;
+      var x0 = d > 0 ? cur.x + cur.w + 42 : cur.x - 42;               // near edge of the low flat
+      var xs = x0 + d * PAD0, xe = xs + d * across, xend = xe + d * PAD1, out = xend + d * 300;
+      if (d > 0 ? out > XMAX : out < XMIN) return 0;
+      for (j = 0; j <= k; j++) {
+        var cx = j === 0 ? x0 + d * PAD0 / 2 : j === k ? xe + d * PAD1 / 2 : xs + d * across * j / k;
+        var hw = j === 0 ? PAD0 / 2 : j === k ? PAD1 / 2 : 40;
+        q = { kind: 'ramp', x: Math.round(cx - hw), w: hw * 2, top: Math.round(T0 + (T1 - T0) * j / k), t: TH, virtual: true, feat: true };
+        if (j === 0) { step(q, false); continue; }
+        q.dir = d; q.turned = false;
+        plats.push(q); cur = q;
+        legs.push(j < k ? ['skip'] : ['ramp', { xs: xs, hs: T0, xe: xe, he: T1, u: d, endX: xe + d * PAD1 / 2 }]);
+      }
+      extras.push({
+        kind: 'ramp', opt: { mu: 0.7 }, x: Math.min(x0, xend), w: Math.abs(xend - x0), top: T1, t: T1 - T0 + TH,
+        poly: [[x0, T0], [xs, T0], [xe, T1], [xend, T1], [xend, T1 - TH], [xe, T1 - TH], [xs, T0 - TH], [x0, T0 - TH]]
+      });
+      return k + 1;
+    }
+
+    var nextFeat = 3, feats = 0, used;
     for (i = 1; i <= n; i++) {
+      if (i >= nextFeat && i < n - 16) {
+        // by turns, a shaft and a slope; a slope needs a long clear run, so
+        // the way goes on as usual until there is one (or, after a while, a shaft will do)
+        used = feats % 2 ? slope(i) || (i > nextFeat + 14 ? shaft(i) : 0) : shaft(i) || (i > nextFeat + 14 ? slope(i) : 0);
+        if (used) {
+          i += used - 1; feats++;
+          nextFeat = i + (feats === 1 ? 3 : 12 + Math.floor(r() * 10));
+          run = 0; runLen = 2;                         // and straight on out of it
+          continue;
+        }
+      }
       var kind = i === n ? 'cloud' : pick(first.top + rise * i);
-      var q = make(kind, i === n ? lastTop : first.top + rise * i + (i % 2 ? 2 : -2), i);
+      var q = make(kind, topAt(i), i);
       if (i === n) q.w = 205;
       var want = run >= runLen && i > 2;
       // near the top the way is steered to end heading right
@@ -155,11 +223,7 @@
       }
       if (turned) { d = -d; run = 0; runLen = 1 + Math.floor(r() * 5); }
       run++;
-      var en = d > 0 ? q.x : q.x + q.w;
-      legs.push([q.kind + ' ' + i, Math.round((d > 0 ? cur.x + cur.w : cur.x) - d * inset(cur)), en + d * lip(q), q.top, d]);
-      q.dir = d; q.turned = turned;
-      plats.push(q);
-      cur = q;
+      step(q, turned);
     }
 
     // The same last three clouds as under the first moon, moved to wherever
@@ -179,6 +243,7 @@
     for (i = 3; i < n - 3; i++) {
       if (r() > 0.1) continue;
       var at = plats[i], nx = plats[i + 1], side = -nx.dir;
+      if (at.feat || nx.feat || plats[i - 1].feat) continue;         // not in the shafts or on the slopes
       // Where the way goes straight on, the false step hangs over the step
       // below, so only a thin one leaves room to climb past underneath.
       var tk = nx.dir === at.dir ? (r() < 0.7 ? 'star' : 'bird') : pick(nx.top);
@@ -190,10 +255,14 @@
       for (var j = Math.max(0, i - 4); j <= Math.min(n, i + 5) && !clash; j++) {
         var o = plats[j];
         if (tq.x - 26 < o.x + o.w && tq.x + tq.w + 26 > o.x && tq.top - tq.t - 50 < o.top && tq.top + 50 > o.top - o.t) clash = true;
-        if (j > 0 && !clash) {                         // the column the climber rises through on leg j
+        if (j > 0 && !clash && legs[j].length > 4) {   // the column the climber rises through on leg j
           var lg = legs[j], cx = lg[2] - lg[4] * 30;
           if (tq.x - 4 < cx + 22 && tq.x + tq.w + 4 > cx - 22 && tq.top - tq.t < lg[3] + 84 && tq.top > plats[j - 1].top) clash = true;
         }
+      }
+      for (j = 0; j < extras.length && !clash; j++) {
+        o = extras[j];
+        if (tq.x - 60 < o.x + o.w && tq.x + tq.w + 60 > o.x && tq.top - tq.t - 60 < o.top && tq.top + 60 > o.top - o.t) clash = true;
       }
       if (clash) continue;
       tq.trap = true; traps++;
@@ -203,11 +272,11 @@
     var marks = [], nextAt = MOON.floor + 3000;
     for (i = 4; i < n - 8; i++) {
       var m = plats[i];
-      if (m.top < nextAt || m.w < 130 || m.kind === 'bird') continue;
+      if (m.top < nextAt || m.w < 130 || m.kind === 'bird' || m.virtual) continue;
       marks.push({ x: m.x + m.w / 2, h: m.top + C.BODY_R });
       nextAt = m.top + 3000;
     }
-    return { plats: plats, legs: legs, off: off, good: good, steps: n, traps: traps, marks: marks, seed: seed };
+    return { plats: plats, extras: extras, legs: legs, off: off, good: good, steps: n, traps: traps, feats: feats, marks: marks, seed: seed };
   }
 
   var UPPER = (function () {
@@ -400,9 +469,14 @@
     var U = UPPER, k, q, made;
     for (k = 0; k < U.plats.length; k++) {
       q = U.plats[k];
+      if (q.virtual) continue;                       // a place on a slope, which is built as one piece below
       if (q.kind === 'cloud') made = cloud(q.x, q.top, q.w);
       else made = rect(q.kind === 'meteor' ? 'stone' : q.kind, q.x, q.top, q.w, q.t, q.opt);
       if (q.trap) made.trap = true;
+    }
+    for (k = 0; k < U.extras.length; k++) {
+      q = U.extras[k];
+      if (q.poly) add(q.kind, q.poly, q.opt); else rect(q.kind, q.x, q.top, q.w, q.t, q.opt);
     }
     crescent(END, { mu: 0.2, sub: 'end' });
 

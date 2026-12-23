@@ -1001,6 +1001,19 @@
         cg.addColorStop(0, '#e6eafb'); cg.addColorStop(1, '#8e99cc');
         tracePoly(p); ctx.fillStyle = cg; ctx.fill();
         break;
+      case 'ramp':
+        // a long beam of pale stone on the slant, with steps scored into it
+        var rg = ctx.createLinearGradient(0, p.minY, 0, p.maxY);
+        rg.addColorStop(0, '#9aa3c8'); rg.addColorStop(1, '#565f8c');
+        tracePoly(p); ctx.fillStyle = rg; ctx.fill();
+        ctx.save(); tracePoly(p); ctx.clip();
+        ctx.strokeStyle = 'rgba(30,36,80,.3)'; ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (i = Math.ceil(p.minX / 46) * 46; i < p.maxX; i += 46) { ctx.moveTo(i, p.minY); ctx.lineTo(i, p.maxY); }
+        ctx.stroke();
+        ctx.restore();
+        rim(p, 'rgba(226,232,255,.85)', 2.5);
+        break;
       case 'star':
         ctx.save(); ctx.globalCompositeOperation = 'lighter';
         glow(x + w / 2, y + h / 2, w * 0.62, '246,227,161', 0.13);
@@ -1134,6 +1147,15 @@
       ctx.fillStyle = '#ffcf7a'; rr(x + w / 2 - 15, y + 30, 30, 32, 4); ctx.fill();     // the fire window
       ctx.strokeStyle = '#5d6690'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(x + w / 2, y + 30); ctx.lineTo(x + w / 2, y + 62); ctx.stroke();
+    } else if (p.sub === 'pillar') {
+      // a tall pillar of stacked blocks; only the part in view is drawn
+      var vy0 = Math.max(y, cam.y - H / sc), vy1 = Math.min(y + h, cam.y + H / sc);
+      ctx.fillStyle = '#4c557f'; ctx.fillRect(x, vy0, w, vy1 - vy0);
+      ctx.fillStyle = 'rgba(20,24,60,.35)';
+      for (var py = y + Math.ceil((vy0 - y) / 52) * 52; py < vy1; py += 52) ctx.fillRect(x, py, w, 3);
+      ctx.fillStyle = 'rgba(214,222,250,.22)'; ctx.fillRect(x, vy0, 3, vy1 - vy0); ctx.fillRect(x + w - 3, vy0, 3, vy1 - vy0);
+      if (vy0 === y) { ctx.fillStyle = 'rgba(214,222,250,.75)'; ctx.fillRect(x, y, w, 2.5); }
+      return;
     } else if (p.sub === 'meteor') {
       // a lump of rock still warm underneath
       ctx.save(); ctx.globalCompositeOperation = 'lighter';
