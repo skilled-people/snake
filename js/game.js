@@ -29,8 +29,8 @@
   var nowT = 0;                 // seconds, for things that blink and bob
   var pigeon = null;            // the one pigeon, when it is about
   var pigeonGate = 300;         // the height at which the next one turns up
-  var pigeonsMet = 0;
-  var wiggle = 0, lastStuck = 0;
+  var spin = 0;                 // the rabbit tumbles while it is flying from a shove
+  var buzz = 0, frameNo = 0;
   var keys = {}, keyMode = false;   // arrow keys / WASD steer the pestle when there is no mouse
 
   // What the player can change about the rabbit. `a`/`b` are light and shade.
@@ -585,9 +585,9 @@
   //
   // Every so often on the way up a pigeon turns up at the edge of the screen,
   // coos, and flies straight at the rabbit. Hold the pestle out toward it and
-  // it is shooed off; otherwise it shoves the rabbit off its perch.
+  // it is shooed off; otherwise it shoves the rabbit off its perch. The game
+  // never says any of this: it is for the player to find out.
 
-  var COOS = ['구구.', '구구는 팔십일.', '비둘기는 사과하지 않습니다.', '평화의 상징이 다녀갔습니다.', '구구구구.', '비둘기는 다 알고 있습니다.'];
   var PIGEON_SPEED = 440;
 
   function armPigeon() { pigeonGate = Math.max(300, -s.y + 240 + Math.random() * 200); }
@@ -620,7 +620,6 @@
       var toward = wallR < wallL ? 1 : -1;
       pigeon = p = { phase: 'warn', dir: Math.random() < 0.7 ? toward : -toward, t: 0, x: 0, y: 0, vx: 0, vy: 0 };
       perch(p); coo();
-      if (pigeonsMet++ < 2) toast('비둘기가 옵니다. 공이를 그쪽으로 뻗어 쫓으세요.');
       return;
     }
     p.t += dt;
@@ -638,7 +637,6 @@
         p.phase = 'shooed'; p.t = 0; p.vx = -p.vx * 0.7; p.vy = -260;
         blip(520, 900, 0.12, 0.1, 'triangle');
         puff(p.x, p.y, 8, 'rgba(205,208,228,');
-        if (pigeonsMet < 4) toast('훠이! 비둘기를 쫓았습니다.');
       } else if (d < C.BODY_R + 15) {
         var kd = Math.abs(p.vx) > 40 ? (p.vx > 0 ? 1 : -1) : p.dir;
         Sim.knock(s, kd * 620, -300);
@@ -646,7 +644,6 @@
         blip(190, 60, 0.26, 0.2, 'square');
         squash = Math.max(squash, 0.3);
         puff(s.x, s.y, 10, 'rgba(205,208,228,');
-        toast(COOS[Math.floor(Math.random() * COOS.length)]);
       } else if (p.t > 4.5) {
         p.phase = 'leave'; p.t = 0; p.vy = -160;
       }
@@ -686,22 +683,25 @@
     }
     s.tipHit = 0; s.bodyHit = 0;
 
-    // wedged in a wall, or just worked free of one
+    // Hitting a wall after a shove goes wrong, the way a broken physics engine
+    // does: the rabbit ends up half inside it, shaking, and nothing says why.
     if (s.wedged) {
-      s.wedged = false; lastStuck = s.stuck; wiggle = 0;
-      toast('벽에 끼였습니다. 공이를 마구 흔들면 빠집니다.');
-      blip(110, 38, 0.34, 0.24, 'square');
-      puff(s.x - s.stuckNx * C.BODY_R, s.y, 10, 'rgba(174,183,220,');
+      s.wedged = false; buzz = 0;
+      blip(70, 1400, 0.05, 0.12, 'square');
     }
     if (s.freed) {
-      s.freed = false; wiggle = 0;
-      blip(320, 640, 0.14, 0.09, 'triangle');
-      puff(s.x - s.stuckNx * C.BODY_R, s.y, 6, 'rgba(174,183,220,');
+      s.freed = false;
+      blip(900, 90, 0.12, 0.12, 'sawtooth');
     }
     if (s.stuck > 0) {
-      wiggle += (Math.min(1, (lastStuck - s.stuck) / (dt * 900 + 1e-6)) - wiggle) * Math.min(1, dt * 12);
-      lastStuck = s.stuck;
+      buzz -= dt;
+      if (buzz <= 0) {
+        buzz = 0.05 + Math.random() * 0.06;
+        var bz = 60 + Math.random() * 900;
+        blip(bz, bz, 0.03, 0.035, 'square');
+      }
     }
+    if (s.knock > 0 && !s.ground) spin += (s.vx > 0 ? 1 : -1) * 11 * dt;
     tickPigeon(dt, h);
 
     // falls and new zones are judged where the rabbit comes to rest
@@ -1018,23 +1018,6 @@
     }
   }
 
-  // Wedged in a wall: cracks around the spot, and a ring that empties as the
-  // pestle is waggled.
-  function drawWedge() {
-    var wx = s.x - s.stuckNx * C.BODY_R, wy = s.y - s.stuckNy * C.BODY_R, i;
-    ctx.strokeStyle = 'rgba(214,222,250,.6)'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
-    ctx.beginPath();
-    for (i = 0; i < 7; i++) {
-      var a = -1.4 + i * 0.47, l = 16 + ((i * 37) % 17);
-      var cx = -s.stuckNx * Math.abs(Math.cos(a)) * 0.35, cy = Math.sin(a);
-      ctx.moveTo(wx + cx * 8, wy + cy * 14);
-      ctx.lineTo(wx + cx * l + (i % 2 ? 4 : -3) * -s.stuckNx, wy + cy * (14 + l));
-    }
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(246,227,161,.8)'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(s.x, s.y, C.BODY_R + 13, -1.5708, -1.5708 + 6.2832 * Math.max(0, s.stuck / C.WEDGE_NEED)); ctx.stroke();
-  }
-
   function drawStone(p) {
     var x = p.rx, y = p.ry, w = p.rw, h = p.rh;
     var g = ctx.createLinearGradient(0, y, 0, y + h);
@@ -1160,7 +1143,7 @@
 
   // Draws the rabbit and its pestle on any 2D context, so the dressing-up
   // preview shows exactly what the game will.
-  function drawRabbitOn(g, x, y, tipX, tipY, earA, dir, sq) {
+  function drawRabbitOn(g, x, y, tipX, tipY, earA, dir, sq, rot) {
     var R = C.BODY_R, e;
     var fur = lookItem('fur', skin.fur), wood = lookItem('pestle', skin.pestle);
     var tx = tipX - x, ty = tipY - y, tl = Math.sqrt(tx * tx + ty * ty) || 1, ux = tx / tl, uy = ty / tl;
@@ -1178,6 +1161,8 @@
     g.translate(x, y + R);
     g.scale(1 + sq * 0.6, 1 - sq);
     g.translate(0, -R);
+    if (rot) g.rotate(rot);
+    if (!reduceMotion) { var br = 1 + Math.sin(nowT * 1.7) * 0.013; g.scale(br, 1 / br); }   // it breathes
 
     // ears lean against the motion
     for (e = -1; e <= 1; e += 2) {
@@ -1219,29 +1204,10 @@
       g.restore();
     }
 
-    // face turns toward the pestle
-    var fx = dir * 5;
-    if (!photoImg || photo.face) {
-    g.fillStyle = fur.eye; g.strokeStyle = fur.eye; g.lineWidth = 1.9; g.lineCap = 'round';
-    if (skin.face === 'smile') {
-      g.beginPath(); g.arc(fx - 7, -3.5, 3, Math.PI, 6.2832); g.stroke();
-      g.beginPath(); g.arc(fx + 7, -3.5, 3, Math.PI, 6.2832); g.stroke();
-    } else if (skin.face === 'sleepy') {
-      g.beginPath(); g.moveTo(fx - 10, -4.5); g.lineTo(fx - 4, -4.5); g.moveTo(fx + 4, -4.5); g.lineTo(fx + 10, -4.5); g.stroke();
-    } else {
-      var er = skin.face === 'spark' ? 3.6 : 2.6;
-      g.beginPath(); g.arc(fx - 7, -5, er, 0, 6.2832); g.arc(fx + 7, -5, er, 0, 6.2832); g.fill();
-      if (skin.face === 'spark') {
-        g.fillStyle = '#ffffff';
-        g.beginPath(); g.arc(fx - 8, -6.2, 1.3, 0, 6.2832); g.arc(fx + 6, -6.2, 1.3, 0, 6.2832); g.fill();
-      }
-    }
-    g.fillStyle = fur.inner;
-    g.beginPath(); g.ellipse(fx, 1, 2.6, 1.9, 0, 0, 6.2832); g.fill();
-    g.globalAlpha = 0.45;
-    g.beginPath(); g.arc(fx - 12, 3, 3.6, 0, 6.2832); g.arc(fx + 12, 3, 3.6, 0, 6.2832); g.fill();
-    g.globalAlpha = 1;
-    }
+    // The face. It turns toward the pestle a little, but it is the face of a
+    // person: skin, lidded eyes with wet highlights, a nose, lips, teeth.
+    var fx = dir * 4;
+    if (!photoImg || photo.face) drawFace(g, fx, ux, uy, fur);
 
     if (skin.extra === 'glasses') {
       g.strokeStyle = fur.eye; g.lineWidth = 1.6;
@@ -1267,9 +1233,106 @@
     }
     g.restore();
 
-    // paws on the shaft
-    g.fillStyle = fur.a;
-    g.beginPath(); g.arc(x + ux * 20, y + uy * 20, 5.5, 0, 6.2832); g.arc(x + ux * 31, y + uy * 31, 5.5, 0, 6.2832); g.fill();
+    // hands on the shaft: not paws. Four fingers each, wrapped round the wood.
+    for (e = 0; e < 2; e++) {
+      var hx = x + ux * (20 + e * 11), hy = y + uy * (20 + e * 11);
+      g.fillStyle = '#e2b39f'; g.beginPath(); g.arc(hx, hy, 5.2, 0, 6.2832); g.fill();
+      g.strokeStyle = '#eec3b0'; g.lineWidth = 2.1; g.lineCap = 'round';
+      g.beginPath();
+      for (var fi = -1.5; fi <= 1.5; fi += 1) {
+        g.moveTo(hx + ux * fi * 2.3 - uy * 4.2, hy + uy * fi * 2.3 + ux * 4.2);
+        g.lineTo(hx + ux * fi * 2.3 + uy * 4.2, hy + uy * fi * 2.3 - ux * 4.2);
+      }
+      g.stroke();
+      g.strokeStyle = 'rgba(120,70,70,.5)'; g.lineWidth = 0.7;                             // knuckle creases
+      g.beginPath();
+      for (fi = -1; fi <= 1; fi += 1) {
+        g.moveTo(hx + ux * fi * 2.3 - uy * 2, hy + uy * fi * 2.3 + ux * 2);
+        g.lineTo(hx + ux * fi * 2.3 + uy * 2, hy + uy * fi * 2.3 - ux * 2);
+      }
+      g.stroke();
+    }
+  }
+
+  function drawFace(g, fx, ux, uy, fur) {
+    var kind = skin.face, e;
+    var still = reduceMotion ? 0 : 1;
+    // a patch of skin where the fur should be, blended at the edge
+    var sk = g.createRadialGradient(fx - 2, 0, 3, fx, 2, 15.5);
+    sk.addColorStop(0, '#f3d0bd'); sk.addColorStop(0.72, '#e0ad98'); sk.addColorStop(1, 'rgba(214,160,140,0)');
+    g.fillStyle = sk; g.beginPath(); g.ellipse(fx, 1.5, 14.5, 14.5, 0, 0, 6.2832); g.fill();
+
+    // Mostly it looks straight out at you. Sometimes it looks where it is going.
+    var glance = still ? Math.max(0, Math.sin(nowT * 0.45) * 2.2 - 1.1) : 0;
+    if (glance > 1) glance = 1;
+    var gx = ux * 1.5 * glance, gy = uy * 1.1 * glance;
+    var open = kind === 'sleepy' ? 0.45 : kind === 'spark' ? 1.25 : kind === 'smile' ? 0.8 : 1;
+
+    for (e = -1; e <= 1; e += 2) {
+      var ex = fx + e * 6.6, ey = -4.6;
+      // the two eyes do not blink together
+      var bt = still ? (nowT + (e > 0 ? 0.11 : 0)) % 4.3 : 1;
+      var lidK = bt < 0.13 ? Math.abs(bt - 0.065) / 0.065 : 1;
+      var hh = 2.7 * open * (0.12 + 0.88 * lidK);
+      g.save();
+      g.beginPath();
+      g.moveTo(ex - 4.6, ey + 0.3); g.quadraticCurveTo(ex, ey - hh * 2, ex + 4.6, ey + 0.3);
+      g.quadraticCurveTo(ex, ey + hh * 1.5, ex - 4.6, ey + 0.3); g.closePath();
+      g.fillStyle = '#f6f1ea'; g.fill();
+      g.clip();
+      g.fillStyle = 'rgba(205,120,120,.35)';                                             // pink in the corners
+      g.beginPath(); g.arc(ex - e * 4.6, ey + 0.5, 1.6, 0, 6.2832); g.fill();
+      g.fillStyle = '#5d7f93'; g.beginPath(); g.arc(ex + gx, ey + gy, 2.5, 0, 6.2832); g.fill();
+      g.strokeStyle = '#27343f'; g.lineWidth = 0.6; g.beginPath(); g.arc(ex + gx, ey + gy, 2.5, 0, 6.2832); g.stroke();
+      g.fillStyle = '#0b0b12'; g.beginPath(); g.arc(ex + gx, ey + gy, kind === 'spark' ? 0.7 : 1.15, 0, 6.2832); g.fill();
+      g.fillStyle = '#ffffff'; g.beginPath(); g.arc(ex + gx - 0.9, ey + gy - 0.9, 0.6, 0, 6.2832); g.fill();
+      g.fillStyle = 'rgba(40,20,30,.22)'; g.fillRect(ex - 5, ey - 6, 10, 4.2);            // shadow under the lid
+      g.restore();
+      g.strokeStyle = '#2a1a22'; g.lineWidth = 0.9; g.lineCap = 'round';                   // lash line
+      g.beginPath(); g.moveTo(ex - 4.6, ey + 0.3); g.quadraticCurveTo(ex, ey - hh * 2, ex + 4.6, ey + 0.3); g.stroke();
+      g.strokeStyle = 'rgba(150,90,95,.45)'; g.lineWidth = 0.6;                            // crease above, bag below
+      g.beginPath(); g.moveTo(ex - 4, ey - hh * 1.3 - 1.3); g.quadraticCurveTo(ex, ey - hh * 2 - 1.8, ex + 4, ey - hh * 1.3 - 1.3); g.stroke();
+      g.beginPath(); g.moveTo(ex - 3.4, ey + hh + 1.5); g.quadraticCurveTo(ex, ey + hh + 2.6, ex + 3.4, ey + hh + 1.5); g.stroke();
+      g.strokeStyle = 'rgba(70,45,45,.75)'; g.lineWidth = 1.1;                             // a brow, a hair too high
+      g.beginPath(); g.moveTo(ex - 4.4, ey - 7.1 + e * 0.3); g.quadraticCurveTo(ex, ey - 8.6, ex + 4.4, ey - 7.3 - e * 0.3); g.stroke();
+    }
+
+    // nose: a bridge shadow and two nostrils
+    g.strokeStyle = 'rgba(150,95,90,.55)'; g.lineWidth = 0.8;
+    g.beginPath(); g.moveTo(fx + 0.8, -3); g.quadraticCurveTo(fx + 1.8, 1.2, fx + 2.4, 2.4); g.stroke();
+    g.fillStyle = 'rgba(90,45,50,.7)';
+    g.beginPath(); g.ellipse(fx - 1.3, 3, 0.8, 0.5, 0, 0, 6.2832); g.ellipse(fx + 1.4, 3, 0.8, 0.5, 0, 0, 6.2832); g.fill();
+
+    // mouth
+    var my = 8.2;
+    if (kind === 'smile' || kind === 'spark') {
+      var mw = kind === 'smile' ? 7 : 4.6;
+      g.beginPath();
+      g.moveTo(fx - mw, my - 1); g.quadraticCurveTo(fx, my + 0.4, fx + mw, my - 1);
+      g.quadraticCurveTo(fx, my + 5.4, fx - mw, my - 1); g.closePath();
+      g.fillStyle = '#5a1f2a'; g.fill();
+      g.save(); g.clip();
+      g.fillStyle = '#d98a8f'; g.fillRect(fx - mw, my - 1.4, mw * 2, 1.5);               // gums
+      g.fillStyle = '#f7f3ea'; g.fillRect(fx - mw, my - 0.2, mw * 2, 2.5);               // a full row of teeth
+      g.strokeStyle = 'rgba(120,110,110,.6)'; g.lineWidth = 0.4;
+      g.beginPath();
+      for (e = -3; e <= 3; e++) { g.moveTo(fx + e * (mw / 3.6), my - 0.4); g.lineTo(fx + e * (mw / 3.6), my + 2.4); }
+      g.stroke();
+      g.restore();
+      g.strokeStyle = '#b25a66'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(fx - mw, my - 1); g.quadraticCurveTo(fx, my + 0.4, fx + mw, my - 1);
+      g.quadraticCurveTo(fx, my + 5.4, fx - mw, my - 1); g.stroke();
+    } else {
+      g.fillStyle = '#c4737c';                                                           // closed lips, with a bow
+      g.beginPath();
+      g.moveTo(fx - 4.6, my); g.quadraticCurveTo(fx - 2, my - 1.9, fx, my - 0.9); g.quadraticCurveTo(fx + 2, my - 1.9, fx + 4.6, my);
+      g.quadraticCurveTo(fx, my + 3.2, fx - 4.6, my); g.closePath(); g.fill();
+      g.strokeStyle = '#7d3945'; g.lineWidth = 0.7;
+      g.beginPath(); g.moveTo(fx - 4.6, my); g.quadraticCurveTo(fx, my + (kind === 'sleepy' ? 1 : 0.5), fx + 4.6, my); g.stroke();
+      g.fillStyle = 'rgba(255,255,255,.3)'; g.beginPath(); g.ellipse(fx + 0.6, my + 1.2, 1.6, 0.5, 0, 0, 6.2832); g.fill();
+    }
+    g.strokeStyle = 'rgba(150,95,90,.4)'; g.lineWidth = 0.6;                               // the groove under the nose
+    g.beginPath(); g.moveTo(fx, 4.2); g.lineTo(fx, 6.6); g.stroke();
   }
 
   function mix(a, b, t) { return Math.round(a + (b - a) * t); }
@@ -1342,16 +1405,26 @@
     }
 
     if (s.stuck > 0) {
-      // pressed a little way into the wall, shuddering as the pestle is waggled
-      drawWedge();
-      var jig = reduceMotion ? 0 : Math.sin(time * 46) * 2.4 * wiggle;
-      ctx.save();
-      ctx.translate(s.x - s.stuckNx * 7 + jig, s.y);
-      ctx.scale(0.82, 1.1);
-      drawRabbitOn(ctx, 0, 0, (s.tx - s.x) / 0.82, (s.ty - s.y) / 1.1, ear + jig * 0.05, look, 0);
-      ctx.restore();
+      // Half inside the wall and fighting the solver: it snaps between two
+      // places every frame, and now and then a frame comes out stretched.
+      var deep = frameNo % 2 ? 15 : -2, rnd = Math.random;
+      if (reduceMotion) {
+        drawRabbitOn(ctx, s.x - s.stuckNx * 12, s.y, s.tx, s.ty, ear, look, 0, 0.5 * s.stuckNx);
+      } else {
+        ctx.save();
+        ctx.translate(s.x - s.stuckNx * deep + (rnd() - 0.5) * 5, s.y + (rnd() - 0.5) * 7);
+        if (rnd() < 0.14) { ctx.rotate(rnd() * 6.2832); ctx.scale(1.6 + rnd() * 3.2, 0.22 + rnd() * 0.3); }
+        drawRabbitOn(ctx, 0, 0, s.tx - s.x + (rnd() - 0.5) * 46, s.ty - s.y + (rnd() - 0.5) * 46,
+          (rnd() - 0.5) * 2.4, rnd() < 0.5 ? 1 : -1, 0, (rnd() - 0.5) * 1.5);
+        ctx.restore();
+        if (rnd() < 0.3) {                                                               // a stray copy, a frame behind
+          ctx.globalAlpha = 0.3;
+          drawRabbitOn(ctx, s.x + (rnd() - 0.5) * 70, s.y + (rnd() - 0.5) * 50, s.tx, s.ty, ear, look, 0, rnd() * 6.2832);
+          ctx.globalAlpha = 1;
+        }
+      }
     } else {
-      drawRabbitOn(ctx, s.x, s.y, s.tx, s.ty, ear, look, squash);
+      drawRabbitOn(ctx, s.x, s.y, s.tx, s.ty, ear, look, squash, spin);
     }
     if (pigeon) drawPigeon(pigeon);
 
@@ -1382,6 +1455,10 @@
     earV += ((earTarget - ear) * 90 - earV * 9) * dt; ear += earV * dt;
     if (Math.abs(s.dx) > 14) look = s.dx > 0 ? 1 : -1;
     squash *= Math.exp(-dt * 9);
+    frameNo++;
+    if (!(s.knock > 0 && !s.ground)) {                    // back upright, the short way round
+      spin = Math.atan2(Math.sin(spin), Math.cos(spin)) * Math.exp(-dt * 7);
+    }
     for (var i = particles.length - 1; i >= 0; i--) {
       var q = particles[i];
       q.t += dt; q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 160 * dt;

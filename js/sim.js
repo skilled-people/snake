@@ -31,7 +31,7 @@
     KNOCK_TIME: 2.5, // how long after a shove a hard wall can still catch the rabbit
     WEDGE_SPEED: 260,// hitting a wall faster than this while shoved wedges the rabbit in
     WEDGE_NEED: 1000,// how far the pestle must be waggled to work free
-    WEDGE_MAX: 8,    // ...or how long until the wall lets go by itself, seconds
+    WEDGE_MAX: 6,    // ...or how long until the wall lets go by itself, seconds
     DT: 1 / 240,     // fixed physics step
     UNITS_PER_M: 30
   };
@@ -406,8 +406,11 @@
       s.vx = 0; s.vy = 0; s.ground = false;
       s.stuck -= waggle; s.stuckT += dt;
       if (s.stuck <= 0 || s.stuckT > C.WEDGE_MAX) {
+        // It comes out the way a stuck body leaves a broken solver: thrown,
+        // never twice at the same speed.
+        var jolt = Math.abs(Math.sin(s.stuckT * 91.7 + s.x * 0.37) * 43758.5453) % 1;
         s.stuck = 0; s.knock = 0; s.freed = true;
-        s.vx = s.stuckNx * 160; s.vy = -140;
+        s.vx = s.stuckNx * (240 + jolt * 420); s.vy = -(180 + (1 - jolt) * 460);
       }
       return;
     }
