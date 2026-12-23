@@ -8,6 +8,8 @@
   var Sim = window.Sim, C = Sim.C;
   var polys = Sim.makeLevel();
   var TOP_H = Sim.MOON.floor + C.BODY_R;      // resting height in the moon's bowl
+  var CPS = Sim.CHECKPOINTS, MOON_CP = 0;
+  while (!CPS[MOON_CP].moon) MOON_CP++;
   var SAVE_KEY = 'moonrabbit.save.v1';
   var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -17,7 +19,7 @@
   // ------------------------------------------------------------ game state
 
   var s = Sim.newState();
-  var game = { t: 0, best: 0, falls: 0, won: false, cp: false, sound: true, zoneSeen: 0 };
+  var game = { t: 0, best: 0, falls: 0, won: false, cp: false, cpN: 0, sound: true, zoneSeen: 0 };   // cpN: checkpoints reached; cp: the moon is one of them
   var running = false;          // false while a card covers the scene
   var restH = C.BODY_R;         // height of the last place the rabbit stood still
   var cam = { x: 600, y: -200 };
@@ -28,7 +30,7 @@
   var particles = [];
   var nowT = 0;                 // seconds, for things that blink and bob
   var pigeon = null;            // the one pigeon, when it is about
-  var pigeonGate = 150;         // the height at which the next one turns up
+  var pigeonGate = 260;         // the height at which the next one turns up
   var spin = 0;                 // the rabbit tumbles while it is flying from a shove
   var buzz = 0, frameNo = 0;
   var keys = {}, keyMode = false;   // arrow keys / WASD steer the pestle when there is no mouse
@@ -145,7 +147,7 @@
   function snapshot() {
     return {
       x: s.x, y: s.y, vx: s.vx, vy: s.vy, dx: s.dx, dy: s.dy,
-      t: game.t, best: game.best, falls: game.falls, won: game.won, cp: game.cp, v: 2,
+      t: game.t, best: game.best, falls: game.falls, won: game.won, cp: game.cp, cpN: game.cpN, v: 2,
       sound: game.sound, zoneSeen: game.zoneSeen, gate: pigeonGate,
       skin: { fur: skin.fur, ears: skin.ears, face: skin.face, extra: skin.extra, pestle: skin.pestle }
     };
@@ -167,6 +169,8 @@
     game.t = +d.t || 0; game.best = +d.best || 0; game.falls = d.falls | 0;
     // Before the sky was opened up, reaching the moon was the end. Now it is the checkpoint.
     game.cp = !!d.cp || (d.v !== 2 && !!d.won);
+    game.cpN = Math.max(game.cp ? MOON_CP + 1 : 0, Math.min(CPS.length, d.cpN | 0));
+    game.cp = game.cpN > MOON_CP;
     game.won = d.v === 2 && !!d.won; game.sound = d.sound !== false; game.zoneSeen = d.zoneSeen | 0;
     restH = -s.y;
     aim.x = s.dx; aim.y = s.dy;
@@ -186,7 +190,7 @@
   function reset() {
     var keepSound = game.sound;
     s = Sim.newState();
-    game = { t: 0, best: 0, falls: 0, won: false, cp: false, sound: keepSound, zoneSeen: 0 };
+    game = { t: 0, best: 0, falls: 0, won: false, cp: false, cpN: 0, sound: keepSound, zoneSeen: 0 };
     restH = C.BODY_R;
     aim.x = 60; aim.y = -50;
     pigeon = null; armPigeon();
@@ -614,7 +618,7 @@
 
   var PIGEON_SPEED = 440;
 
-  function armPigeon() { pigeonGate = Math.max(150, -s.y + 110 + Math.random() * 110); }
+  function armPigeon() { pigeonGate = Math.max(260, -s.y + 220 + Math.random() * 200); }
 
   function coo() {
     blip(340, 270, 0.2, 0.07, 'sine');
@@ -635,7 +639,7 @@
   }
 
   function tickPigeon(dt, h) {
-    if (pigeonGate > h + 220) pigeonGate = h + 220;      // after a fall the next one is never far off
+    if (pigeonGate > h + 420) pigeonGate = h + 420;      // after a fall the next one is never far off
     var p = pigeon;
     if (!p) {
       if (game.won || s.stuck > 0 || h < pigeonGate) return;
@@ -650,7 +654,7 @@
     p.t += dt;
     if (p.phase === 'warn') {
       perch(p);
-      if (p.t > 1.3) { p.phase = 'dive'; p.t = 0; p.vx = p.dir * PIGEON_SPEED; p.vy = 0; coo(); }
+      if (p.t > 1.9) { p.phase = 'dive'; p.t = 0; p.vx = p.dir * PIGEON_SPEED; p.vy = 0; coo(); }
       return;
     }
     if (p.phase === 'dive') {
@@ -658,13 +662,13 @@
       p.vx += ((dx / d) * PIGEON_SPEED - p.vx) * k; p.vy += ((dy / d) * PIGEON_SPEED - p.vy) * k;
       p.x += p.vx * dt; p.y += p.vy * dt;
       var px = s.tx - s.x, py = s.ty - s.y, pl = Math.sqrt(px * px + py * py) || 1;
-      if (segDist(p.x, p.y, s.x + (px / pl) * 30, s.y + (py / pl) * 30, s.tx, s.ty) < 22) {
+      if (segDist(p.x, p.y, s.x + (px / pl) * 30, s.y + (py / pl) * 30, s.tx, s.ty) < 34) {
         p.phase = 'shooed'; p.t = 0; p.vx = -p.vx * 0.7; p.vy = -260;
         blip(520, 900, 0.12, 0.1, 'triangle');
         puff(p.x, p.y, 8, 'rgba(205,208,228,');
       } else if (d < C.BODY_R + 15) {
         var kd = Math.abs(p.vx) > 40 ? (p.vx > 0 ? 1 : -1) : p.dir;
-        Sim.knock(s, kd * 980, -460);
+        Sim.knock(s, kd * 700, -330);
         p.phase = 'leave'; p.t = 0; p.vx = kd * 240; p.vy = -200;
         blip(190, 60, 0.26, 0.2, 'square');
         squash = Math.max(squash, 0.3);
@@ -730,21 +734,30 @@
     if (s.trapHit) { s.trapHit = false; blip(520, 180, 0.22, 0.09, 'triangle'); }
     tickPigeon(dt, h);
 
-    // The moon is a checkpoint. Once it has been reached, a fall past it ends
-    // back in its bowl instead of at the bottom.
-    if (!game.cp && Sim.atMoon(s)) {
-      game.cp = true;
-      toast('달에 닿았습니다. 이제부터는 떨어져도 여기로 돌아옵니다. 진짜 달은 ' + Sim.END_M + ' m에 있습니다.');
+    // Checkpoints. One counts once the rabbit has come to rest at its height
+    // (for the moon: in the bowl). After that, a fall of more than 10 m below
+    // the last one ends back on it instead of at the bottom.
+    var resting = s.ground && s.vx * s.vx + s.vy * s.vy < 40 * 40, gained = false;
+    while (game.cpN < CPS.length && (CPS[game.cpN].moon ? Sim.atMoon(s) : resting && h >= CPS[game.cpN].h - 3)) {
+      game.cpN++; gained = true;
+    }
+    if (gained) {
+      if (!game.cp && game.cpN > MOON_CP) {
+        game.cp = true;
+        toast('달에 닿았습니다. 진짜 달은 ' + Sim.END_M + ' m에 있습니다. 떨어지면 여기로 돌아옵니다.');
+      } else {
+        toast('등불이 켜졌습니다. 떨어지면 여기로 돌아옵니다.');
+      }
       chime([523, 659, 784]);
       save();
     }
-    if (game.cp && !game.won && h < Sim.MOON.floor - 300) {
-      var tr = s.traps;
-      s = Sim.newState(Sim.MOON.cx, TOP_H + 26);
+    if (game.cpN > 0 && !game.won && h < CPS[game.cpN - 1].h - Sim.CP_DROP) {
+      var back = CPS[game.cpN - 1], tr = s.traps;
+      s = Sim.newState(back.x, back.h + 26);
       s.traps = tr;
       aim.x = s.dx; aim.y = s.dy;
       game.falls++; restH = -s.y; h = restH;
-      pigeon = null; spin = 0;
+      pigeon = null; spin = 0; armPigeon();
       snapCamera();
       blip(90, 700, 0.18, 0.1, 'square');
       toast(PROVERBS[(game.falls - 1) % PROVERBS.length]);
@@ -763,7 +776,7 @@
     }
 
     if (!game.won && Sim.hasWon(s)) {
-      game.won = true; game.cp = true; game.zoneSeen = Sim.ZONES.length - 1;
+      game.won = true; game.cp = true; game.cpN = CPS.length; game.zoneSeen = Sim.ZONES.length - 1;
       $('endTime').textContent = clock(game.t);
       $('endFalls').textContent = String(game.falls);
       $('ending').hidden = false;
@@ -1500,6 +1513,27 @@
     }
   }
 
+  // A checkpoint is a paper lantern on a pole, stuck in the step. It is dark
+  // until the rabbit has rested there, and lit from then on.
+  function drawMark(c, lit) {
+    var x = c.x + 34, y = -(c.h - C.BODY_R);
+    ctx.strokeStyle = '#3a2c3c'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - 58); ctx.lineTo(x - 13, y - 64); ctx.stroke();
+    ctx.strokeStyle = 'rgba(243,238,221,.4)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x - 13, y - 64); ctx.lineTo(x - 13, y - 57); ctx.stroke();
+    if (lit) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      glow(x - 13, y - 46, 70, '240,150,70', reduceMotion ? 0.3 : 0.26 + 0.06 * Math.sin(nowT * 3.1 + c.h));
+      ctx.restore();
+    }
+    ctx.fillStyle = lit ? '#ffc978' : '#4a4f78';
+    rr(x - 21, y - 57, 16, 22, 5); ctx.fill();
+    ctx.fillStyle = lit ? '#fff0bd' : '#5c6190';
+    ctx.fillRect(x - 18, y - 50, 10, 9);
+    ctx.fillStyle = '#2a2440';
+    ctx.fillRect(x - 20, y - 58, 14, 2.5); ctx.fillRect(x - 20, y - 36, 14, 2.5);
+  }
+
   // A false step looks like any other, almost. Touched, it shudders, then
   // drops out of the picture, and fades back in a while later.
   function drawTrap(p) {
@@ -1542,6 +1576,11 @@
       if (p.trap) drawTrap(p); else drawPoly(p);
     }
     if (low) drawFruit();
+    for (i = 0; i < CPS.length; i++) {
+      var cq = CPS[i];
+      if (cq.moon || -cq.h < y0 || -cq.h > y1) continue;
+      drawMark(cq, i < game.cpN);
+    }
 
     for (i = 0; i < particles.length; i++) {
       var q = particles[i], a = 1 - q.t / q.life;

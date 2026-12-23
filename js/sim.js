@@ -31,8 +31,8 @@
     KNOCK_TIME: 2.5, // how long after a shove a hard wall can still catch the rabbit
     WEDGE_SPEED: 260,// hitting a wall faster than this while shoved wedges the rabbit in
     WEDGE_NEED: 1000,// how far the pestle must be waggled to work free
-    WEDGE_MAX: 6,    // ...or how long until the wall lets go by itself, seconds
-    TRAP_HOLD: 0.3,  // a false step holds this long after it is first touched, then drops
+    WEDGE_MAX: 4,    // ...or how long until the wall lets go by itself, seconds
+    TRAP_HOLD: 0.5,  // a false step holds this long after it is first touched, then drops
     TRAP_BACK: 7,    // ...and is back in its place this long after the touch
     DT: 1 / 240,     // fixed physics step
     UNITS_PER_M: 30
@@ -114,7 +114,7 @@
       return MIX[m][1][0][0];
     }
     function make(kind, top, i) {
-      var k = i / n, w = kind === 'bird' ? 86 + r() * 10 : 165 - 55 * k + r() * 50;
+      var k = i / n, w = kind === 'bird' ? 96 + r() * 12 : 185 - 40 * k + r() * 50;
       var q = { kind: kind, x: 0, w: Math.round(w), top: Math.round(top), t: THICK[kind] };
       if (kind === 'lamp' || kind === 'kite') q.opt = { mu: 0.6, hue: i % 3 };
       if (kind === 'bird') q.opt = { face: r() < 0.5 ? 1 : -1 };
@@ -177,7 +177,7 @@
     // height of the next one. Never where the climber has to pass.
     var traps = 0;
     for (i = 3; i < n - 3; i++) {
-      if (r() > 0.2) continue;
+      if (r() > 0.1) continue;
       var at = plats[i], nx = plats[i + 1], side = -nx.dir;
       // Where the way goes straight on, the false step hangs over the step
       // below, so only a thin one leaves room to climb past underneath.
@@ -199,13 +199,32 @@
       tq.trap = true; traps++;
       plats.push(tq);
     }
-    return { plats: plats, legs: legs, off: off, good: good, steps: n, traps: traps, seed: seed };
+    // Checkpoints: about every 100 m, on a real step broad enough to wake up on.
+    var marks = [], nextAt = MOON.floor + 3000;
+    for (i = 4; i < n - 8; i++) {
+      var m = plats[i];
+      if (m.top < nextAt || m.w < 130 || m.kind === 'bird') continue;
+      marks.push({ x: m.x + m.w / 2, h: m.top + C.BODY_R });
+      nextAt = m.top + 3000;
+    }
+    return { plats: plats, legs: legs, off: off, good: good, steps: n, traps: traps, marks: marks, seed: seed };
   }
 
   var UPPER = (function () {
     for (var seed = END_M; ; seed++) { var u = planUpper(seed); if (u.good) return u; }
   })();
   END.cx = MOON.cx + UPPER.off; END.icx = END.cx;
+
+  // Where the rabbit comes back to after a fall, lowest first. A checkpoint
+  // counts once the rabbit has come to rest at its height or above (the moon:
+  // in the bowl). x and h are where the rabbit's centre rests.
+  var CHECKPOINTS = [
+    { x: 300, h: 700 + C.BODY_R },                 // the house's stone base
+    { x: 640, h: 1240 + C.BODY_R },                // the rock at the foot of the pagoda
+    { x: 995, h: 2400 + C.BODY_R },                // the first cloud
+    { x: MOON.cx, h: MOON.floor + C.BODY_R, moon: true }
+  ].concat(UPPER.marks);
+  var CP_DROP = 300;                               // falling this far below the last one sends the rabbit back to it
 
   // ---------------------------------------------------------------- level
 
@@ -674,6 +693,7 @@
 
   var Sim = {
     C: C, ZONES: ZONES, MOON: MOON, END: END, END_M: END_M, LIFT: LIFT, UPPER: UPPER,
+    CHECKPOINTS: CHECKPOINTS, CP_DROP: CP_DROP,
     START: START, WORLD: WORLD, MESA: MESA,
     makeLevel: makeLevel, newState: newState, step: step, knock: knock,
     atMoon: atMoon, hasWon: hasWon, zoneAt: zoneAt, pushCircle: pushCircle

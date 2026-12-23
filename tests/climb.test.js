@@ -357,6 +357,24 @@ function trapChecks() {
 }
 trapChecks();
 
+// Every checkpoint is a place the rabbit can be put down and stay.
+function checkpointChecks() {
+  let bad = 0, prev = -Infinity;
+  for (const c of Sim.CHECKPOINTS) {
+    Object.assign(s, Sim.newState(c.x, c.h + 26)); hand[0] = 60; hand[1] = 50;
+    run(() => [60, 50], 2);
+    const ok = Math.abs(H() - c.h) < 3 && Math.abs(s.x - c.x) < 30 && !s.trapHit && c.h > prev;
+    if (!ok) { bad++; fail('저장 지점', `x=${c.x}, h=${c.h}: the rabbit ends at x=${s.x.toFixed(0)}, h=${H().toFixed(0)}`); }
+    prev = c.h; s.trapHit = false;
+  }
+  const up = Sim.UPPER.marks;
+  let widest = 0;
+  for (let i = 1; i < up.length; i++) widest = Math.max(widest, up[i].h - up[i - 1].h);
+  widest = Math.max(widest, Sim.END.floor - up[up.length - 1].h);
+  if (!bad) console.log(`PASS all ${Sim.CHECKPOINTS.length} checkpoints hold the rabbit (${up.length} above the moon, at most ${Math.round(widest / C.UNITS_PER_M)} m apart)`);
+}
+checkpointChecks();
+
 // A shove into a hard wall wedges the rabbit; waggling the pestle frees it.
 function wedgeChecks() {
   const still = () => [46, 8];
