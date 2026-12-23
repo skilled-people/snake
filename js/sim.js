@@ -28,6 +28,10 @@
     TIP_MU: 0.92,    // pestle grip on terrain
     BODY_MU: 0.48,   // default rabbit friction on terrain
     V_MAX: 1900,     // speed cap
+    KNOCK_TIME: 2.5, // how long after a shove a hard wall can still catch the rabbit
+    WEDGE_SPEED: 260,// hitting a wall faster than this while shoved wedges the rabbit in
+    WEDGE_NEED: 1000,// how far the pestle must be waggled to work free
+    WEDGE_MAX: 8,    // ...or how long until the wall lets go by itself, seconds
     DT: 1 / 240,     // fixed physics step
     UNITS_PER_M: 30
   };
@@ -43,6 +47,12 @@
 
   var MOON = { cx: 1000, cy: 3400, R: 190, icx: 1000, icy: 3470, ir: 223.8, floor: 3246 };
   var START = { x: 200, h: 22 };
+  // The world's side walls. The right-hand cliff is a mesa: below its top the
+  // world ends at x = 1200, above it the sky opens out to WORLD.maxX.
+  var WORLD = { minX: -500, maxX: 1900 };
+  var MESA = { x: 1200, top: 2310 };
+  // Only these catch a shoved rabbit. Paper, clouds and birds are too soft.
+  var HARD = { cliff: true, wall: true, rock: true, stone: true };
 
   // ---------------------------------------------------------------- level
 
@@ -90,9 +100,10 @@
     }
 
     // Ground and the two cliff faces that close the world.
-    rect('ground', -400, 0, 2000, 400);
-    rect('cliff', -400, 4800, 400, 5200);
-    rect('cliff', 1200, 4800, 400, 5200);
+    rect('ground', WORLD.minX - 400, 0, WORLD.maxX - WORLD.minX + 800, 400);
+    rect('cliff', WORLD.minX - 400, 4800, 400, 5200);
+    rect('cliff', MESA.x, MESA.top, WORLD.maxX - MESA.x + 400, MESA.top + 400, { sub: 'mesa' });
+    rect('cliff', WORLD.maxX, 4800, 400, 4800 - MESA.top);
 
     // Zone 1: 벼랑 아래. Boulders, a stone wall, then a pine up to the shelf.
     add('rock', [[352, 0], [372, 44], [398, 70], [508, 70], [520, 62], [520, 0]]);
@@ -101,7 +112,8 @@
     rect('branch', 960, 340, 180, 22, { tree: 'pine' });
     rect('branch', 820, 450, 180, 22, { tree: 'pine' });
     rect('branch', 1000, 560, 160, 22, { tree: 'pine' });
-    add('rock', [[0, 660], [950, 660], [950, 632], [900, 618], [600, 596], [250, 560], [0, 470]], { sub: 'shelf' });
+    add('rock', [[1000, 0], [1000, 118], [1096, 118], [1120, 96], [1120, 0]]);   // a step out of the hollow behind the wall
+    add('rock', [[WORLD.minX, 660], [950, 660], [950, 632], [900, 618], [600, 596], [250, 560], [0, 470], [WORLD.minX, 440]], { sub: 'shelf' });
 
     // Zone 2: 기와집. Stone base, stone lantern, a tiled roof, a persimmon tree.
     rect('stone', 120, 700, 480, 40, { sub: 'base' });
@@ -171,6 +183,20 @@
     cloud(955, 2786, 100);
     cloud(1100, 2883, 95);
     cloud(950, 2980, 100);
+
+    // The third way: 고원길. From the mesa's flat top, lanterns and clouds
+    // swing out to the right and come back to the moon's right horn.
+    rect('stone', 1300, 2396, 110, 86, { sub: 'altar' });
+    rect('lamp', 1440, 2483, 110, 84, { mu: paper });
+    rect('lamp', 1580, 2569, 110, 84, { mu: paper });
+    rect('kite', 1720, 2656, 130, 100, { hue: 1, mu: paper });
+    rect('lamp', 1550, 2742, 110, 84, { mu: paper });
+    cloud(1400, 2829, 130);
+    cloud(1240, 2915, 130);
+    cloud(1415, 3002, 140);
+    cloud(1565, 3086, 135);
+    cloud(1360, 3170, 150);
+    cloud(1200, 3262, 100);
 
     // The moon: a crescent lying on its back, like a bowl.
     var mp = [], i, a;
@@ -265,8 +291,21 @@
       tx: x + 60, ty: -h - 50,      // tip position in the world
       tipContact: false, ex: 0, ey: 0, nx: 0, ny: -1,
       ground: false,
-      tipHit: 0, bodyHit: 0         // strongest impacts since last cleared (for sound)
+      tipHit: 0, bodyHit: 0,        // strongest impacts since last cleared (for sound)
+      knock: 0,                     // seconds left in which a wall can catch the shoved rabbit
+      numb: 0,                      // seconds left in which the pestle cannot push (just been hit)
+      stuck: 0, stuckT: 0,          // pestle travel still needed to work free of a wall, and time spent there
+      stuckNx: 0, stuckNy: 0,       // which way is out of that wall
+      wedged: false, freed: false   // one-shot events for the game to read and clear
     };
+  }
+
+  // Something shoves the rabbit: it loses its grip for a moment and goes flying.
+  function knock(s, vx, vy) {
+    s.vx = vx; s.vy = vy;
+    s.knock = C.KNOCK_TIME;
+    s.numb = 0.35;
+    s.tipContact = false; s.ex = 0; s.ey = 0;
   }
 
   var _tip = { x: 0, y: 0 };
@@ -285,8 +324,9 @@
     var f = 1 - Math.exp(-C.TIP_FOLLOW * dt);
     var mx = (aimX - s.dx) * f, my = (aimY - s.dy) * f;
     var ml = Math.sqrt(mx * mx + my * my), cap = (s.tipContact ? C.TIP_SPEED_LOAD : C.TIP_SPEED) * dt;
-    if (ml > cap) { mx *= cap / ml; my *= cap / ml; }
+    if (ml > cap) { mx *= cap / ml; my *= cap / ml; ml = cap; }
     s.dx += mx; s.dy += my;
+    var waggle = ml;
     var dl = Math.sqrt(s.dx * s.dx + s.dy * s.dy);
     if (dl < 1e-6) { s.dx = C.POLE_MIN; s.dy = 0; dl = C.POLE_MIN; }
     cl = dl < C.POLE_MIN ? C.POLE_MIN : dl > C.POLE_MAX ? C.POLE_MAX : dl;
@@ -360,6 +400,20 @@
     s.tipContact = contact;
     s.tx = _tip.x; s.ty = _tip.y;
 
+    // Wedged in a wall: nothing moves the rabbit until the pestle has been
+    // waggled enough (or the wall gets bored and lets go).
+    if (s.stuck > 0) {
+      s.vx = 0; s.vy = 0; s.ground = false;
+      s.stuck -= waggle; s.stuckT += dt;
+      if (s.stuck <= 0 || s.stuckT > C.WEDGE_MAX) {
+        s.stuck = 0; s.knock = 0; s.freed = true;
+        s.vx = s.stuckNx * 160; s.vy = -140;
+      }
+      return;
+    }
+    if (s.knock > 0) s.knock -= dt;
+    if (s.numb > 0) { s.numb -= dt; ax = 0; ay = 0; }
+
     // 5. Move the rabbit and keep it out of the terrain.
     s.vx += ax * dt;
     s.vy += (C.G + ay) * dt;
@@ -368,8 +422,12 @@
     _body.x = s.x + s.vx * dt;
     _body.y = s.y + s.vy * dt;
     s.ground = false;
+    var wedge = false;
     pushCircle(_body, C.BODY_R, polys, function (nx, ny, poly) {
       var vn = s.vx * nx + s.vy * ny;
+      if (s.knock > 0 && -vn > C.WEDGE_SPEED && (nx > 0.8 || nx < -0.8) && HARD[poly.kind]) {
+        wedge = true; s.stuckNx = nx; s.stuckNy = ny;
+      }
       if (vn < 0) {
         s.vx -= vn * nx; s.vy -= vn * ny;
         var tx = -ny, ty = nx, vt = s.vx * tx + s.vy * ty, maxF = -vn * poly.mu;
@@ -380,6 +438,10 @@
       if (ny < -0.5) s.ground = true;
     });
     s.x = _body.x; s.y = _body.y;
+    if (wedge) {
+      s.stuck = C.WEDGE_NEED; s.stuckT = 0; s.wedged = true;
+      s.vx = 0; s.vy = 0; s.knock = 0;
+    }
   }
 
   function hasWon(s) {
@@ -395,8 +457,8 @@
   }
 
   var Sim = {
-    C: C, ZONES: ZONES, MOON: MOON, START: START,
-    makeLevel: makeLevel, newState: newState, step: step,
+    C: C, ZONES: ZONES, MOON: MOON, START: START, WORLD: WORLD, MESA: MESA,
+    makeLevel: makeLevel, newState: newState, step: step, knock: knock,
     hasWon: hasWon, zoneAt: zoneAt, pushCircle: pushCircle
   };
 

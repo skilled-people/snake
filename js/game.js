@@ -26,6 +26,11 @@
   var aim = { x: 60, y: -50 };
   var ear = 0, earV = 0, look = 1, squash = 0;
   var particles = [];
+  var nowT = 0;                 // seconds, for things that blink and bob
+  var pigeon = null;            // the one pigeon, when it is about
+  var pigeonGate = 300;         // the height at which the next one turns up
+  var pigeonsMet = 0;
+  var wiggle = 0, lastStuck = 0;
   var keys = {}, keyMode = false;   // arrow keys / WASD steer the pestle when there is no mouse
 
   // What the player can change about the rabbit. `a`/`b` are light and shade.
@@ -141,20 +146,30 @@
     return {
       x: s.x, y: s.y, vx: s.vx, vy: s.vy, dx: s.dx, dy: s.dy,
       t: game.t, best: game.best, falls: game.falls, won: game.won,
-      sound: game.sound, zoneSeen: game.zoneSeen,
+      sound: game.sound, zoneSeen: game.zoneSeen, gate: pigeonGate,
       skin: { fur: skin.fur, ears: skin.ears, face: skin.face, extra: skin.extra, pestle: skin.pestle }
     };
   }
 
   function restore(d) {
     if (!d || typeof d.x !== 'number' || typeof d.y !== 'number' || !isFinite(d.x + d.y)) return false;
-    s = Sim.newState(d.x, -d.y);
+    // The map changes between versions: a saved spot that is now inside
+    // something solid is lifted until it is clear.
+    var spot = { x: Math.max(Sim.WORLD.minX + C.BODY_R, Math.min(Sim.WORLD.maxX - C.BODY_R, d.x)), y: d.y }, probe = { x: 0, y: 0 };
+    for (var up = 0; up < 400; up++) {
+      probe.x = spot.x; probe.y = spot.y;
+      if (!Sim.pushCircle(probe, C.BODY_R - 2, polys, null)) break;
+      spot.y -= 12;
+    }
+    s = Sim.newState(spot.x, -spot.y);
     s.vx = +d.vx || 0; s.vy = +d.vy || 0;
     if (isFinite(d.dx) && isFinite(d.dy)) { s.dx = d.dx; s.dy = d.dy; s.tx = s.x + s.dx; s.ty = s.y + s.dy; }
     game.t = +d.t || 0; game.best = +d.best || 0; game.falls = d.falls | 0;
     game.won = !!d.won; game.sound = d.sound !== false; game.zoneSeen = d.zoneSeen | 0;
     restH = -s.y;
     aim.x = s.dx; aim.y = s.dy;
+    pigeon = null;
+    if (typeof d.gate === 'number' && isFinite(d.gate)) pigeonGate = d.gate; else armPigeon();   // reloading does not put the pigeon off
     return true;
   }
 
@@ -172,6 +187,7 @@
     game = { t: 0, best: 0, falls: 0, won: false, sound: keepSound, zoneSeen: 0 };
     restH = C.BODY_R;
     aim.x = 60; aim.y = -50;
+    pigeon = null; armPigeon();
     snapCamera();
     save();
   }
@@ -218,7 +234,9 @@
 
   function cameraTarget(out) {
     var vw = W / sc, vh = H / sc, pad = 70;
-    var cx = vw >= 1200 + pad * 2 ? 600 : Math.max(vw / 2 - pad, Math.min(1200 + pad - vw / 2, s.x));
+    // Below the mesa's top the world ends at its face; above it the sky opens out.
+    var x0 = Sim.WORLD.minX, x1 = -s.y > Sim.MESA.top - 260 ? Sim.WORLD.maxX : Sim.MESA.x;
+    var cx = vw >= x1 - x0 + pad * 2 ? (x0 + x1) / 2 : Math.max(x0 - pad + vw / 2, Math.min(x1 + pad - vw / 2, s.x));
     var cy = Math.min(s.y - vh * 0.08, 130 - vh / 2);
     out.x = cx; out.y = cy;
   }
@@ -563,6 +581,82 @@
     }
   }
 
+  // ---------------------------------------------------------------- pigeon
+  //
+  // Every so often on the way up a pigeon turns up at the edge of the screen,
+  // coos, and flies straight at the rabbit. Hold the pestle out toward it and
+  // it is shooed off; otherwise it shoves the rabbit off its perch.
+
+  var COOS = ['구구.', '구구는 팔십일.', '비둘기는 사과하지 않습니다.', '평화의 상징이 다녀갔습니다.', '구구구구.', '비둘기는 다 알고 있습니다.'];
+  var PIGEON_SPEED = 440;
+
+  function armPigeon() { pigeonGate = Math.max(300, -s.y + 240 + Math.random() * 200); }
+
+  function coo() {
+    blip(340, 270, 0.2, 0.07, 'sine');
+    setTimeout(function () { blip(300, 235, 0.28, 0.07, 'sine'); }, 210);
+  }
+
+  function segDist(px, py, ax, ay, bx, by) {
+    var ex = bx - ax, ey = by - ay, l2 = ex * ex + ey * ey || 1;
+    var k = ((px - ax) * ex + (py - ay) * ey) / l2;
+    k = k < 0 ? 0 : k > 1 ? 1 : k;
+    var cx = ax + ex * k - px, cy = ay + ey * k - py;
+    return Math.sqrt(cx * cx + cy * cy);
+  }
+
+  function perch(p) {
+    p.x = cam.x - p.dir * (W / sc / 2 - 54);
+    p.y = s.y - 64 + Math.sin(nowT * 5) * 6;
+  }
+
+  function tickPigeon(dt, h) {
+    if (pigeonGate > h + 460) pigeonGate = h + 460;      // after a fall the next one is never far off
+    var p = pigeon;
+    if (!p) {
+      if (game.won || s.stuck > 0 || h < pigeonGate || h > 3170) return;
+      // more often than not it comes from the side that sends the rabbit at the nearer wall
+      var wallR = (h < Sim.MESA.top ? Sim.MESA.x : Sim.WORLD.maxX) - s.x, wallL = s.x - Sim.WORLD.minX;
+      var toward = wallR < wallL ? 1 : -1;
+      pigeon = p = { phase: 'warn', dir: Math.random() < 0.7 ? toward : -toward, t: 0, x: 0, y: 0, vx: 0, vy: 0 };
+      perch(p); coo();
+      if (pigeonsMet++ < 2) toast('비둘기가 옵니다. 공이를 그쪽으로 뻗어 쫓으세요.');
+      return;
+    }
+    p.t += dt;
+    if (p.phase === 'warn') {
+      perch(p);
+      if (p.t > 1.3) { p.phase = 'dive'; p.t = 0; p.vx = p.dir * PIGEON_SPEED; p.vy = 0; coo(); }
+      return;
+    }
+    if (p.phase === 'dive') {
+      var dx = s.x - p.x, dy = s.y - p.y, d = Math.sqrt(dx * dx + dy * dy) || 1, k = 1 - Math.exp(-dt * 5);
+      p.vx += ((dx / d) * PIGEON_SPEED - p.vx) * k; p.vy += ((dy / d) * PIGEON_SPEED - p.vy) * k;
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      var px = s.tx - s.x, py = s.ty - s.y, pl = Math.sqrt(px * px + py * py) || 1;
+      if (segDist(p.x, p.y, s.x + (px / pl) * 30, s.y + (py / pl) * 30, s.tx, s.ty) < 22) {
+        p.phase = 'shooed'; p.t = 0; p.vx = -p.vx * 0.7; p.vy = -260;
+        blip(520, 900, 0.12, 0.1, 'triangle');
+        puff(p.x, p.y, 8, 'rgba(205,208,228,');
+        if (pigeonsMet < 4) toast('훠이! 비둘기를 쫓았습니다.');
+      } else if (d < C.BODY_R + 15) {
+        var kd = Math.abs(p.vx) > 40 ? (p.vx > 0 ? 1 : -1) : p.dir;
+        Sim.knock(s, kd * 620, -300);
+        p.phase = 'leave'; p.t = 0; p.vx = kd * 240; p.vy = -200;
+        blip(190, 60, 0.26, 0.2, 'square');
+        squash = Math.max(squash, 0.3);
+        puff(s.x, s.y, 10, 'rgba(205,208,228,');
+        toast(COOS[Math.floor(Math.random() * COOS.length)]);
+      } else if (p.t > 4.5) {
+        p.phase = 'leave'; p.t = 0; p.vy = -160;
+      }
+      return;
+    }
+    p.vy -= 420 * dt;                                    // off it goes, up and away
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.t > 1.8) { pigeon = null; armPigeon(); }
+  }
+
   function tick(dt) {
     if (keyMode) keyAim(dt);
     acc += dt;
@@ -591,6 +685,24 @@
       puff(s.x, s.y + C.BODY_R, 4 + Math.round(b * 6), 'rgba(174,183,220,');
     }
     s.tipHit = 0; s.bodyHit = 0;
+
+    // wedged in a wall, or just worked free of one
+    if (s.wedged) {
+      s.wedged = false; lastStuck = s.stuck; wiggle = 0;
+      toast('벽에 끼였습니다. 공이를 마구 흔들면 빠집니다.');
+      blip(110, 38, 0.34, 0.24, 'square');
+      puff(s.x - s.stuckNx * C.BODY_R, s.y, 10, 'rgba(174,183,220,');
+    }
+    if (s.freed) {
+      s.freed = false; wiggle = 0;
+      blip(320, 640, 0.14, 0.09, 'triangle');
+      puff(s.x - s.stuckNx * C.BODY_R, s.y, 6, 'rgba(174,183,220,');
+    }
+    if (s.stuck > 0) {
+      wiggle += (Math.min(1, (lastStuck - s.stuck) / (dt * 900 + 1e-6)) - wiggle) * Math.min(1, dt * 12);
+      lastStuck = s.stuck;
+    }
+    tickPigeon(dt, h);
 
     // falls and new zones are judged where the rabbit comes to rest
     var speed2 = s.vx * s.vx + s.vy * s.vy;
@@ -710,6 +822,15 @@
         break;
       case 'cliff':
         tracePoly(p); ctx.fillStyle = '#090d26'; ctx.fill();
+        if (p.sub === 'mesa') {
+          // moonlight on the flat top fades into the dark of the cliff below
+          var tg = ctx.createLinearGradient(0, p.minY, 0, p.minY + 190);
+          tg.addColorStop(0, '#232a62'); tg.addColorStop(1, '#090d26');
+          ctx.fillStyle = tg; ctx.fillRect(p.minX, p.minY, p.maxX - p.minX, 190);
+          rim(p, 'rgba(170,188,245,.7)', 2.5);
+        } else {
+          rim(p, 'rgba(120,138,205,.45)', 2);
+        }
         break;
       case 'rock':
         tracePoly(p); ctx.fillStyle = '#2a3270'; ctx.fill();
@@ -755,7 +876,13 @@
         ctx.quadraticCurveTo(x + w / 2 + 20, y + h + 150, x + w / 2 + 130, y + h + 250); ctx.stroke();
         ctx.fillStyle = '#ebe5d0'; ctx.fillRect(x, y, w, h);
         ctx.fillStyle = KITE_BAND[p.hue % 3]; ctx.fillRect(x, y, w, 22);
-        ctx.fillStyle = '#1a2150'; ctx.beginPath(); ctx.arc(x + w / 2, y + h / 2 + 8, 18, 0, 6.2832); ctx.fill();
+        // the round hole in the middle is an eye, and it watches the rabbit
+        var kx = x + w / 2, ky = y + h / 2 + 8, kdx = s.x - kx, kdy = s.y - ky, kd = Math.sqrt(kdx * kdx + kdy * kdy) || 1;
+        var lid = reduceMotion ? 1 : Math.min(1, Math.abs(Math.sin(nowT * 0.43 + x * 0.013)) * 9);
+        ctx.fillStyle = '#1a2150'; ctx.beginPath(); ctx.ellipse(kx, ky, 18, 18 * Math.max(0.08, lid), 0, 0, 6.2832); ctx.fill();
+        if (lid > 0.5) {
+          ctx.fillStyle = '#f6e3a1'; ctx.beginPath(); ctx.arc(kx + (kdx / kd) * 9, ky + (kdy / kd) * 9, 4.5, 0, 6.2832); ctx.fill();
+        }
         ctx.strokeStyle = 'rgba(60,50,40,.55)'; ctx.lineWidth = 1.5;                      // bamboo frame
         ctx.beginPath();
         ctx.moveTo(x, y); ctx.lineTo(x + w, y + h); ctx.moveTo(x + w, y); ctx.lineTo(x, y + h);
@@ -819,11 +946,93 @@
         ctx.save(); ctx.globalCompositeOperation = 'lighter';
         glow(Sim.MOON.cx, -(Sim.MOON.cy - 110), 620, '246,227,161', 0.2);
         ctx.restore();
+        drawMoonEye();
         var mg = ctx.createLinearGradient(0, -3340, 0, -3205);
         mg.addColorStop(0, '#fff6cf'); mg.addColorStop(1, '#f0d583');
         tracePoly(p); ctx.fillStyle = mg; ctx.fill();
         break;
     }
+  }
+
+  // The dark of the moon has an eye in it. It opens as the rabbit gets near,
+  // follows it, and closes, content, once the rabbit is home.
+  function drawMoonEye() {
+    var M = Sim.MOON, ex = M.cx, ey = -(M.cy + 62);
+    ctx.fillStyle = 'rgba(246,227,161,.045)';
+    ctx.beginPath(); ctx.arc(M.cx, -M.cy, M.R, 0, 6.2832); ctx.fill();
+    var open = Math.max(0, Math.min(1, (-s.y - 2350) / 500));
+    if (!reduceMotion && Math.sin(nowT * 0.61) > 0.992) open = 0;
+    ctx.strokeStyle = 'rgba(246,227,161,.55)'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+    if (game.won || open < 0.06) {
+      ctx.beginPath();
+      if (game.won) { ctx.moveTo(ex - 62, ey + 6); ctx.quadraticCurveTo(ex, ey - 26, ex + 62, ey + 6); }
+      else { ctx.moveTo(ex - 62, ey); ctx.quadraticCurveTo(ex, ey + 14, ex + 62, ey); }
+      ctx.stroke();
+      return;
+    }
+    var hh = 30 * open;
+    ctx.beginPath();
+    ctx.moveTo(ex - 64, ey); ctx.quadraticCurveTo(ex, ey - hh * 2, ex + 64, ey);
+    ctx.quadraticCurveTo(ex, ey + hh * 2, ex - 64, ey); ctx.closePath();
+    ctx.fillStyle = 'rgba(10,14,42,.85)'; ctx.fill(); ctx.stroke();
+    ctx.save(); ctx.clip();
+    var dx = s.x - ex, dy = s.y - ey, d = Math.sqrt(dx * dx + dy * dy) || 1, r = Math.min(20, d * 0.1);
+    var ix = ex + (dx / d) * r, iy = ey + (dy / d) * r * 0.5;
+    ctx.fillStyle = '#f6e3a1'; ctx.beginPath(); ctx.arc(ix, iy, 19, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#0a0e2a'; ctx.beginPath(); ctx.arc(ix + (dx / d) * 4, iy + (dy / d) * 4, 7.5, 0, 6.2832); ctx.fill();
+    ctx.restore();
+  }
+
+  // The pigeon. Plump, calm, and looking straight at you with both eyes.
+  function drawPigeon(p) {
+    var f = p.phase === 'warn' ? p.dir : (p.vx >= 0 ? 1 : -1);
+    var flap = Math.sin(nowT * 24) * 0.85, bob = Math.sin(nowT * 9) * 1.5, e;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    if (p.phase === 'shooed') ctx.rotate(p.t * 11 * f);
+    ctx.fillStyle = '#5b5f80';                                                            // tail
+    ctx.beginPath(); ctx.moveTo(-f * 10, 0); ctx.lineTo(-f * 30, -4); ctx.lineTo(-f * 30, 8); ctx.lineTo(-f * 10, 9); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#6d7193';                                                            // far wing
+    ctx.save(); ctx.translate(-f * 2, -6); ctx.rotate(-f * (0.5 + flap));
+    ctx.beginPath(); ctx.ellipse(-f * 4, -13, 8, 17, 0, 0, 6.2832); ctx.fill(); ctx.restore();
+    ctx.fillStyle = '#a3a6c2'; ctx.beginPath(); ctx.ellipse(0, 3, 18, 13, 0, 0, 6.2832); ctx.fill();        // body
+    ctx.fillStyle = '#5f9a84'; ctx.beginPath(); ctx.ellipse(f * 10, -3, 8, 9, 0, 0, 6.2832); ctx.fill();    // green and violet neck
+    ctx.fillStyle = '#8f66b0'; ctx.beginPath(); ctx.ellipse(f * 12, 1, 6, 5, 0, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#8d91b0'; ctx.beginPath(); ctx.arc(f * 14, -12 + bob, 8.5, 0, 6.2832); ctx.fill();     // head
+    ctx.fillStyle = '#e8c98a';                                                            // beak
+    ctx.beginPath(); ctx.moveTo(f * 21, -13 + bob); ctx.lineTo(f * 29, -10 + bob); ctx.lineTo(f * 21, -8 + bob); ctx.closePath(); ctx.fill();
+    for (e = -1; e <= 1; e += 2) {                                                        // both eyes, wide open
+      ctx.fillStyle = '#f08a3c'; ctx.beginPath(); ctx.arc(f * 14 + e * 4, -13 + bob, 3.6, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = '#0a0e2a'; ctx.beginPath(); ctx.arc(f * 14 + e * 4, -13 + bob, 1.3, 0, 6.2832); ctx.fill();
+    }
+    ctx.fillStyle = '#7d81a3';                                                            // near wing
+    ctx.save(); ctx.translate(-f * 3, -3); ctx.rotate(-f * (0.2 + flap * 0.9));
+    ctx.beginPath(); ctx.ellipse(-f * 5, -13, 9, 18, 0, 0, 6.2832); ctx.fill(); ctx.restore();
+    ctx.strokeStyle = '#d9788c'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';              // little pink feet
+    ctx.beginPath(); ctx.moveTo(-3, 14); ctx.lineTo(-4, 20); ctx.moveTo(4, 14); ctx.lineTo(4, 20); ctx.stroke();
+    ctx.restore();
+    if (p.phase === 'warn') {
+      ctx.font = '17px "Gowun Dodum", sans-serif'; ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(243,238,221,' + (0.55 + 0.4 * Math.sin(nowT * 8)).toFixed(2) + ')';
+      ctx.fillText('구구', p.x, p.y - 30);
+    }
+  }
+
+  // Wedged in a wall: cracks around the spot, and a ring that empties as the
+  // pestle is waggled.
+  function drawWedge() {
+    var wx = s.x - s.stuckNx * C.BODY_R, wy = s.y - s.stuckNy * C.BODY_R, i;
+    ctx.strokeStyle = 'rgba(214,222,250,.6)'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (i = 0; i < 7; i++) {
+      var a = -1.4 + i * 0.47, l = 16 + ((i * 37) % 17);
+      var cx = -s.stuckNx * Math.abs(Math.cos(a)) * 0.35, cy = Math.sin(a);
+      ctx.moveTo(wx + cx * 8, wy + cy * 14);
+      ctx.lineTo(wx + cx * l + (i % 2 ? 4 : -3) * -s.stuckNx, wy + cy * (14 + l));
+    }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(246,227,161,.8)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(s.x, s.y, C.BODY_R + 13, -1.5708, -1.5708 + 6.2832 * Math.max(0, s.stuck / C.WEDGE_NEED)); ctx.stroke();
   }
 
   function drawStone(p) {
@@ -865,8 +1074,47 @@
   }
 
   // Scenery that the rabbit cannot touch: drawn dimmer than anything solid.
+  function watch(x, y, r) {            // where a pupil at (x, y) sits when it looks at the rabbit
+    var dx = s.x - x, dy = s.y - y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+    return [x + (dx / d) * r, y + (dy / d) * r];
+  }
+
   function drawBackdrop() {
-    var i;
+    var i, w;
+    // 장독대: crocks on the far left of the shelf. One of them is occupied.
+    var jars = [[-430, 62, 38], [-362, 84, 46], [-286, 54, 34], [-222, 96, 50], [-150, 66, 40]];
+    for (i = 0; i < jars.length; i++) {
+      var jx = jars[i][0], jh = jars[i][1], jw = jars[i][2], jy = -660;
+      var lift = i === 3 && !reduceMotion ? 5 + Math.sin(nowT * 1.1) * 4 : 0;
+      ctx.fillStyle = '#2c1f30';
+      ctx.beginPath();
+      ctx.moveTo(jx - jw * 0.28, jy); ctx.quadraticCurveTo(jx - jw * 0.75, jy - jh * 0.55, jx - jw * 0.3, jy - jh);
+      ctx.lineTo(jx + jw * 0.3, jy - jh); ctx.quadraticCurveTo(jx + jw * 0.75, jy - jh * 0.55, jx + jw * 0.28, jy);
+      ctx.closePath(); ctx.fill();
+      if (lift) {
+        ctx.fillStyle = '#0a0e2a'; ctx.fillRect(jx - jw * 0.3, jy - jh - lift, jw * 0.6, lift);
+        ctx.fillStyle = '#f6e3a1';
+        w = watch(jx - 6, jy - jh - lift / 2, 1.5); ctx.beginPath(); ctx.arc(w[0], w[1], 1.8, 0, 6.2832); ctx.fill();
+        w = watch(jx + 6, jy - jh - lift / 2, 1.5); ctx.beginPath(); ctx.arc(w[0], w[1], 1.8, 0, 6.2832); ctx.fill();
+      }
+      ctx.fillStyle = '#3a2a3e';
+      ctx.beginPath(); ctx.ellipse(jx, jy - jh - lift, jw * 0.42, 5, 0, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = 'rgba(190,170,200,.18)'; ctx.fillRect(jx - jw * 0.36, jy - jh * 0.72, 3, jh * 0.4);
+    }
+    // 장승: two guardian posts on the mesa, eyes on the rabbit
+    for (i = 0; i < 2; i++) {
+      var gx = 1770 + i * 62, gy = -Sim.MESA.top, gh = 150 - i * 22;
+      ctx.fillStyle = '#241a2e'; rr(gx - 15, gy - gh, 30, gh, 7); ctx.fill();
+      ctx.fillStyle = '#e9e2cc';
+      ctx.beginPath(); ctx.arc(gx - 6, gy - gh + 30, 5.5, 0, 6.2832); ctx.arc(gx + 6, gy - gh + 30, 5.5, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = '#0a0e2a';
+      w = watch(gx - 6, gy - gh + 30, 2.6); ctx.beginPath(); ctx.arc(w[0], w[1], 2.2, 0, 6.2832); ctx.fill();
+      w = watch(gx + 6, gy - gh + 30, 2.6); ctx.beginPath(); ctx.arc(w[0], w[1], 2.2, 0, 6.2832); ctx.fill();
+      ctx.strokeStyle = '#c8453b'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(gx - 8, gy - gh + 50); ctx.quadraticCurveTo(gx, gy - gh + 44 + i * 12, gx + 8, gy - gh + 50); ctx.stroke();
+      ctx.fillStyle = 'rgba(233,226,204,.5)';
+      for (var gk = 0; gk < 3; gk++) ctx.fillRect(gx - 2, gy - gh + 66 + gk * 17, 4, 9);
+    }
     // pine: trunk and flat needle pads behind its branches
     ctx.fillStyle = '#1c1530';
     ctx.beginPath();
@@ -1043,6 +1291,14 @@
       var tw = reduceMotion ? 0.8 : 0.6 + 0.4 * Math.sin(time * 1.3 + st.ph);
       ctx.globalAlpha = (0.3 + 0.7 * k) * tw;
       ctx.fillStyle = st.warm ? '#f6e3a1' : '#dfe5fa';
+      if (i % 19 === 3) {
+        // a few of the stars are looking back
+        var so = reduceMotion ? 1 : Math.min(1, Math.abs(Math.sin(time * 0.37 + st.ph)) * 7);
+        ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.ellipse(sx, sy, 6, Math.max(0.4, 3 * so), 0, 0, 6.2832); ctx.stroke();
+        if (so > 0.5) { ctx.beginPath(); ctx.arc(sx + (W / 2 - sx) * 0.004, sy + (H / 2 - sy) * 0.004, 1.4, 0, 6.2832); ctx.fill(); }
+        continue;
+      }
       ctx.fillRect(sx, sy, st.size, st.size);
     }
     ctx.globalAlpha = 1;
@@ -1063,6 +1319,7 @@
   }
 
   function draw(time) {
+    nowT = time;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawSky(time);
 
@@ -1084,7 +1341,19 @@
       ctx.beginPath(); ctx.arc(q.x, q.y, 2 + 3 * (1 - a), 0, 6.2832); ctx.fill();
     }
 
-    drawRabbitOn(ctx, s.x, s.y, s.tx, s.ty, ear, look, squash);
+    if (s.stuck > 0) {
+      // pressed a little way into the wall, shuddering as the pestle is waggled
+      drawWedge();
+      var jig = reduceMotion ? 0 : Math.sin(time * 46) * 2.4 * wiggle;
+      ctx.save();
+      ctx.translate(s.x - s.stuckNx * 7 + jig, s.y);
+      ctx.scale(0.82, 1.1);
+      drawRabbitOn(ctx, 0, 0, (s.tx - s.x) / 0.82, (s.ty - s.y) / 1.1, ear + jig * 0.05, look, 0);
+      ctx.restore();
+    } else {
+      drawRabbitOn(ctx, s.x, s.y, s.tx, s.ty, ear, look, squash);
+    }
+    if (pigeon) drawPigeon(pigeon);
 
     // where the hand is asking the pestle to go
     if (running) {

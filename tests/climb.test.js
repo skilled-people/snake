@@ -185,6 +185,21 @@ const sideClouds = [
   ['샛구름 6', 1118, 1038, 2980, -1],
   ['구름 8', 968, 918, 3080, -1]
 ];
+// The third way: off the top cliff ledge onto the mesa, then out to the right.
+const highland = [
+  ['돌단', 1270, 1300, 2396, 1],
+  ['고원 풍등 1', 1404, 1440, 2483, 1],
+  ['고원 풍등 2', 1544, 1580, 2569, 1],
+  ['고원 연', 1684, 1720, 2656, 1],
+  ['고원 풍등 3', 1726, 1660, 2742, -1],
+  ['고원 구름 1', 1556, 1518, 2829, -1],
+  ['고원 구름 2', 1418, 1358, 2915, -1],
+  ['고원 구름 3', 1352, 1427, 3002, 1],
+  ['고원 구름 4', 1537, 1577, 3086, 1],
+  ['고원 구름 5', 1583, 1498, 3170, -1],
+  ['고원 구름 6', 1374, 1288, 3262, -1],
+  'moonRight'
+];
 const top = [
   ['구름 9', 722, 628, 3170, -1],
   ['구름 10', 626, 712, 3262, 1],
@@ -194,7 +209,8 @@ const routes = [
   ['연과 풍등 → 구름길', [].concat(lower, kites, clouds, top)],
   ['벼랑길 → 샛구름', [].concat(lower, cliffPath, sideClouds, top)],
   ['연과 풍등 → 샛구름', [].concat(lower, kites, sideClouds, top)],
-  ['벼랑길 → 구름길', [].concat(lower, cliffPath, clouds, top)]
+  ['벼랑길 → 구름길', [].concat(lower, cliffPath, clouds, top)],
+  ['벼랑길 → 고원길', [].concat(lower, cliffPath.slice(0, -1), highland)]
 ];
 
 function fail(label, why) {
@@ -228,17 +244,19 @@ function roof() {
   return true;
 }
 
-// Over the horn of the moon and into the bowl.
-function moon() {
-  if (!walkTo(772)) return fail('달', 'could not walk to the cloud edge');
+// Over a horn of the moon and into the bowl. side = -1 comes from the left
+// horn (the main path), +1 from the right horn (고원길): a mirror image.
+function moon(side) {
+  const mx = (x) => (side < 0 ? x : 2000 - x);          // mirror about the moon's centre for the right horn
+  if (!walkTo(mx(772))) return fail('달', 'could not walk to the cloud edge');
   run(() => [0, 40], 0.4);
-  tipTo(812, 3354, 0.8);                                 // over the tip of the horn
-  if (!plant(866, 3296, 0.8)) return fail('달', 'could not hook the moon');
+  tipTo(mx(812), 3354, 0.8);                             // over the tip of the horn
+  if (!plant(mx(866), 3296, 0.8)) return fail('달', 'could not hook the moon');
   carry(s.x, 3380, 90);
-  carry(852, 3392, 90);
-  carry(892, 3372, 90);
-  run(() => [-64, -4], 0.25);
-  run(() => [10, 60], 4, (st) => Sim.hasWon(st));
+  carry(mx(852), 3392, 90);
+  carry(mx(892), 3372, 90);
+  run(() => [side * 64, -4], 0.25);
+  run(() => [-side * 10, 60], 4, (st) => Sim.hasWon(st));
   if (!Sim.hasWon(s)) return fail('달', 'not in the bowl');
   if (VERBOSE) console.log(`ok   달  x=${s.x.toFixed(0)} h=${H().toFixed(0)} t=${time.toFixed(1)}s`);
   return true;
@@ -246,7 +264,8 @@ function moon() {
 
 function leg(r) {
   if (r === 'roof') { trace = TRACE === '지붕'; return roof(); }
-  if (r === 'moon') { trace = TRACE === '달'; return moon(); }
+  if (r === 'moon') { trace = TRACE === '달'; return moon(-1); }
+  if (r === 'moonRight') { trace = TRACE === '달'; return moon(1); }
   const [label, standX, edgeX, topH, dir, tol] = r;
   trace = TRACE !== '' && label === TRACE;
   if (H() > topH + C.BODY_R - 4) {
@@ -271,6 +290,48 @@ for (const [name, route] of routes) {
   if (failed === before) console.log(`PASS ${name}: reached the moon in ${time.toFixed(0)}s of game time.`);
   else console.log(`     (on route ${name})`);
 }
+
+// A shove into a hard wall wedges the rabbit; waggling the pestle frees it.
+function wedgeChecks() {
+  const still = () => [46, 8];
+  const check = (ok, what) => { if (ok) console.log(`PASS ${what}`); else fail('끼임', what); };
+
+  // On the rock outcrop beside the pagoda, 100 units from the mesa's face.
+  Object.assign(s, Sim.newState(1170, 1262)); hand[0] = 46; hand[1] = 8;
+  run(still, 0.5);
+  Sim.knock(s, 620, -300);
+  run(still, 1.5, (st) => st.stuck > 0);
+  check(s.stuck > 0 && s.wedged && Math.abs(s.x - (Sim.MESA.x - C.BODY_R)) < 2, 'a shove into the cliff wedges the rabbit');
+  const hx = s.x, hh = H();
+  run(still, 2);
+  check(s.stuck > 0 && s.x === hx && H() === hh, 'a wedged rabbit stays put while the pestle is still');
+  let t = 0;
+  run(() => { t += C.DT; return [Math.sin(t * 14) * 110, 40]; }, 6, (st) => st.stuck <= 0);
+  check(s.stuck <= 0 && s.freed, 'waggling the pestle works it free');
+
+  // Left alone, the wall lets go by itself.
+  Object.assign(s, Sim.newState(1170, 1262)); hand[0] = 46; hand[1] = 8;
+  run(still, 0.5);
+  Sim.knock(s, 620, -300);
+  run(still, C.WEDGE_MAX + 3);
+  check(s.stuck <= 0 && s.freed, 'the wall lets go after a while without waggling');
+
+  // Paper is too soft to wedge in: shoved from a lantern into the kite beside it.
+  Object.assign(s, Sim.newState(540, 2162)); hand[0] = -46; hand[1] = 8;
+  run(() => [-46, 8], 0.5);
+  s.wedged = false;
+  Sim.knock(s, 620, -300);
+  run(() => [-46, 8], 2);
+  check(!s.wedged && s.stuck <= 0, 'a shove into a kite does not wedge');
+
+  // Without a shove, even a hard run at a wall does not wedge.
+  Object.assign(s, Sim.newState(1170, 1262)); hand[0] = 46; hand[1] = 8;
+  run(still, 0.5);
+  s.wedged = false; s.vx = 620; s.vy = -300;
+  run(still, 1.5);
+  check(!s.wedged && s.stuck <= 0, 'hitting a wall without being shoved does not wedge');
+}
+wedgeChecks();
 
 if (failed) { console.log(`\n${failed} failure(s)`); process.exit(1); }
 console.log('Every route reaches the moon.');
