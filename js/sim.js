@@ -32,6 +32,8 @@
     WEDGE_SPEED: 260,// hitting a wall faster than this while shoved wedges the rabbit in
     WEDGE_NEED: 1000,// how far the pestle must be waggled to work free
     WEDGE_MAX: 6,    // ...or how long until the wall lets go by itself, seconds
+    TRAP_HOLD: 0.3,  // a false step holds this long after it is first touched, then drops
+    TRAP_BACK: 7,    // ...and is back in its place this long after the touch
     DT: 1 / 240,     // fixed physics step
     UNITS_PER_M: 30
   };
@@ -42,10 +44,24 @@
     { name: '돌탑', from: 1240 },
     { name: '연과 풍등', from: 1650 },
     { name: '구름길', from: 2400 },
-    { name: '달', from: 3200 }
+    { name: '달', from: 3200 },
+    { name: '별밭', from: 3700 },
+    { name: '은하수', from: 12000 },
+    { name: '별똥별', from: 24000 },
+    { name: '깊은 밤', from: 36000 },
+    { name: '끝자락', from: 48000 },
+    { name: '진짜 달', from: 59100 }
   ];
 
+  // The first moon, 108 m up, is only where the fall stops being total. The
+  // real one is at 1972 m: same shape, so far up that the way there is laid
+  // out by rule (planUpper) instead of by hand.
   var MOON = { cx: 1000, cy: 3400, R: 190, icx: 1000, icy: 3470, ir: 223.8, floor: 3246 };
+  var END_M = 1972;
+  var LIFT = END_M * 30 - MOON.floor;            // how far the real moon is above the first
+  var END = { cx: 0, cy: MOON.cy + LIFT, R: MOON.R, icx: 0, icy: MOON.icy + LIFT, ir: MOON.ir, floor: MOON.floor + LIFT };
+  var SKY_TOP = END.floor + 1500;
+  var BAND = 400;                                // terrain is indexed in bands this tall
   var START = { x: 200, h: 22 };
   // The world's side walls. The right-hand cliff is a mesa: below its top the
   // world ends at x = 1200, above it the sky opens out to WORLD.maxX.
@@ -53,6 +69,143 @@
   var MESA = { x: 1200, top: 2310 };
   // Only these catch a shoved rabbit. Paper, clouds and birds are too soft.
   var HARD = { cliff: true, wall: true, rock: true, stone: true };
+
+  // ---------------------------------------------------------- upper plan
+
+  function rng(seed) {
+    return function () {
+      seed = (seed + 0x6D2B79F5) | 0;
+      var x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  var THICK = { star: 14, cloud: 44, lamp: 84, kite: 90, bird: 20, meteor: 46 };
+  // What each stretch of sky is made of, as [kind, weight] pairs.
+  var MIX = [
+    [12000, [['star', 6], ['cloud', 4]]],
+    [24000, [['cloud', 5], ['lamp', 3], ['star', 2]]],
+    [36000, [['meteor', 5], ['star', 3], ['bird', 2]]],
+    [48000, [['kite', 4], ['lamp', 3], ['star', 2], ['meteor', 1]]],
+    [1e9, [['star', 3], ['cloud', 2], ['meteor', 2], ['bird', 2], ['kite', 1]]]
+  ];
+
+  // Lay out the climb from the first moon to the real one. Every step keeps
+  // to distances that the hand-built level uses and the scripted climber
+  // manages: 38 to 62 across, about 91 up. The way runs sideways for a few
+  // steps and then doubles back over itself. Returns the platforms, the
+  // climber's legs (see tests), and how far sideways the top assembly sits.
+  function planUpper(seed) {
+    var r = rng(seed), plats = [], legs = [];
+    var XMIN = WORLD.minX + 70, XMAX = WORLD.maxX - 70;
+    var first = { kind: 'star', x: 958, w: 84, top: MOON.floor + 108, t: 12 };
+    var lastTop = 2980 + LIFT;                       // the step that stands in for cloud 7 under the real moon
+    var n = Math.round((lastTop - first.top) / 91), rise = (lastTop - first.top) / n;
+    plats.push(first);
+    legs.push(['별 1', MOON.cx, first.x + first.w, first.top, -1, 40]);
+
+    function pick(top) {
+      var m = 0, i, sum = 0, v;
+      while (top >= MIX[m][0]) m++;
+      for (i = 0; i < MIX[m][1].length; i++) sum += MIX[m][1][i][1];
+      v = r() * sum;
+      for (i = 0; i < MIX[m][1].length; i++) { v -= MIX[m][1][i][1]; if (v < 0) return MIX[m][1][i][0]; }
+      return MIX[m][1][0][0];
+    }
+    function make(kind, top, i) {
+      var k = i / n, w = kind === 'bird' ? 86 + r() * 10 : 165 - 55 * k + r() * 50;
+      var q = { kind: kind, x: 0, w: Math.round(w), top: Math.round(top), t: THICK[kind] };
+      if (kind === 'lamp' || kind === 'kite') q.opt = { mu: 0.6, hue: i % 3 };
+      if (kind === 'bird') q.opt = { face: r() < 0.5 ? 1 : -1 };
+      if (kind === 'star') q.opt = { mu: 0.55 };
+      if (kind === 'meteor') q.opt = { sub: 'meteor' };
+      return q;
+    }
+    function inset(q) { return q.kind === 'cloud' ? 17 : 8; }     // how far in from an edge the climber stands
+    function lip(q) { return q.kind === 'cloud' ? 12 : 0; }       // a cloud's flat top starts past its round corner
+
+    var cur = first, d = 1, run = 0, runLen = 2, i, turned;
+    // Put q beside cur: straight on, or doubling back if `turn` (or if there
+    // is no room the wanted way). Returns whether it doubled back.
+    function place(q, turn) {
+      for (var tries = 0; tries < 2; tries++) {
+        var dd = turn ? -d : d;
+        var gap = turn ? (cur.kind === 'cloud' ? 50 + r() * 5 : 58 + r() * 2) : 38 + r() * 10;
+        var ec = dd > 0 ? cur.x + cur.w : cur.x;
+        q.x = Math.round(dd > 0 ? ec + gap : ec - gap - q.w);
+        if (q.x >= XMIN && q.x + q.w <= XMAX) break;
+        turn = !turn;                                  // no room that way: go the other
+      }
+      return turn;
+    }
+    for (i = 1; i <= n; i++) {
+      var kind = i === n ? 'cloud' : pick(first.top + rise * i);
+      var q = make(kind, i === n ? lastTop : first.top + rise * i + (i % 2 ? 2 : -2), i);
+      if (i === n) q.w = 205;
+      var want = run >= runLen && i > 2;
+      // near the top the way is steered to end heading right
+      if (i > n - 3) want = d < 0 && i === n - 2;
+      turned = place(q, want);
+      // Doubling back twice in a row puts this step right over the one before
+      // last, so it must be a thin one or there is no room to climb past it.
+      if (turned && cur.turned && q.t > 46) {
+        q = make(r() < 0.5 ? 'star' : 'cloud', q.top, i);
+        turned = place(q, want);
+      }
+      if (turned) { d = -d; run = 0; runLen = 1 + Math.floor(r() * 5); }
+      run++;
+      var en = d > 0 ? q.x : q.x + q.w;
+      legs.push([q.kind + ' ' + i, Math.round((d > 0 ? cur.x + cur.w : cur.x) - d * inset(cur)), en + d * lip(q), q.top, d]);
+      q.dir = d; q.turned = turned;
+      plats.push(q);
+      cur = q;
+    }
+
+    // The same last three clouds as under the first moon, moved to wherever
+    // the way came out.
+    var off = cur.x + cur.w - 700;
+    plats.push({ kind: 'cloud', x: 705 + off, w: 225, top: 3080 + LIFT, t: 44 });
+    plats.push({ kind: 'cloud', x: 500 + off, w: 140, top: 3170 + LIFT, t: 44 });
+    plats.push({ kind: 'cloud', x: 700 + off, w: 100, top: 3262 + LIFT, t: 44 });
+    legs.push(['끝 구름 1', 686 + off, 717 + off, 3080 + LIFT, 1]);
+    legs.push(['끝 구름 2', 722 + off, 628 + off, 3170 + LIFT, -1]);
+    legs.push(['끝 구름 3', 626 + off, 712 + off, 3262 + LIFT, 1]);
+    var good = plats[n].dir > 0 && plats[n - 1].dir > 0 && off >= -880 && off <= 660;
+
+    // False steps: on the side of a step where the way does not go, at the
+    // height of the next one. Never where the climber has to pass.
+    var traps = 0;
+    for (i = 3; i < n - 3; i++) {
+      if (r() > 0.2) continue;
+      var at = plats[i], nx = plats[i + 1], side = -nx.dir;
+      // Where the way goes straight on, the false step hangs over the step
+      // below, so only a thin one leaves room to climb past underneath.
+      var tk = nx.dir === at.dir ? (r() < 0.7 ? 'star' : 'bird') : pick(nx.top);
+      var tq = make(tk, nx.top + Math.round(r() * 8 - 4), i);
+      var te = (side > 0 ? at.x + at.w : at.x) + side * (58 + r() * 4);
+      tq.x = Math.round(side > 0 ? te : te - tq.w);
+      if (tq.x < XMIN || tq.x + tq.w > XMAX) continue;
+      var clash = false;
+      for (var j = Math.max(0, i - 4); j <= Math.min(n, i + 5) && !clash; j++) {
+        var o = plats[j];
+        if (tq.x - 26 < o.x + o.w && tq.x + tq.w + 26 > o.x && tq.top - tq.t - 50 < o.top && tq.top + 50 > o.top - o.t) clash = true;
+        if (j > 0 && !clash) {                         // the column the climber rises through on leg j
+          var lg = legs[j], cx = lg[2] - lg[4] * 30;
+          if (tq.x - 4 < cx + 22 && tq.x + tq.w + 4 > cx - 22 && tq.top - tq.t < lg[3] + 84 && tq.top > plats[j - 1].top) clash = true;
+        }
+      }
+      if (clash) continue;
+      tq.trap = true; traps++;
+      plats.push(tq);
+    }
+    return { plats: plats, legs: legs, off: off, good: good, steps: n, traps: traps, seed: seed };
+  }
+
+  var UPPER = (function () {
+    for (var seed = END_M; ; seed++) { var u = planUpper(seed); if (u.good) return u; }
+  })();
+  END.cx = MOON.cx + UPPER.off; END.icx = END.cx;
 
   // ---------------------------------------------------------------- level
 
@@ -101,9 +254,9 @@
 
     // Ground and the two cliff faces that close the world.
     rect('ground', WORLD.minX - 400, 0, WORLD.maxX - WORLD.minX + 800, 400);
-    rect('cliff', WORLD.minX - 400, 4800, 400, 5200);
+    rect('cliff', WORLD.minX - 400, SKY_TOP, 400, SKY_TOP + 400);
     rect('cliff', MESA.x, MESA.top, WORLD.maxX - MESA.x + 400, MESA.top + 400, { sub: 'mesa' });
-    rect('cliff', WORLD.maxX, 4800, 400, 4800 - MESA.top);
+    rect('cliff', WORLD.maxX, SKY_TOP, 400, SKY_TOP - MESA.top);
 
     // Zone 1: 벼랑 아래. Boulders, a stone wall, then a pine up to the shelf.
     add('rock', [[352, 0], [372, 44], [398, 70], [508, 70], [520, 62], [520, 0]]);
@@ -202,17 +355,47 @@
     cloud(1360, 3170, 150);
     cloud(1200, 3262, 100);
 
+    // False steps. They look like the real thing, hold for a breath when
+    // touched, then drop. Each sits where the way seems to go on.
+    rect('branch', 0, 1275, 150, 24, { tree: 'persimmon', trap: true });
+    rect('lamp', 30, 2040, 110, 84, { mu: paper, trap: true });
+    var fake = cloud(-150, 2885, 145); fake.trap = true;
+
     // The moon: a crescent lying on its back, like a bowl.
-    var mp = [], i, a;
-    for (i = 0; i <= 28; i++) {
-      a = (200 + (140 * i) / 28) * Math.PI / 180;
-      mp.push([MOON.cx + Math.cos(a) * MOON.R, MOON.cy + Math.sin(a) * MOON.R]);
+    function crescent(M, opt) {
+      var mp = [], i, a;
+      for (i = 0; i <= 28; i++) {
+        a = (200 + (140 * i) / 28) * Math.PI / 180;
+        mp.push([M.cx + Math.cos(a) * M.R, M.cy + Math.sin(a) * M.R]);
+      }
+      for (i = 1; i < 28; i++) {
+        a = (322.9 - (105.8 * i) / 28) * Math.PI / 180;
+        mp.push([M.icx + Math.cos(a) * M.ir, M.icy + Math.sin(a) * M.ir]);
+      }
+      return add('moon', mp, opt);
     }
-    for (i = 1; i < 28; i++) {
-      a = (322.9 - (105.8 * i) / 28) * Math.PI / 180;
-      mp.push([MOON.icx + Math.cos(a) * MOON.ir, MOON.icy + Math.sin(a) * MOON.ir]);
+    crescent(MOON, { mu: 0.2 });
+
+    // Above the moon: 1,864 m of steps laid out by planUpper, then the same
+    // three clouds and the same crescent as below, far overhead.
+    var U = UPPER, k, q, made;
+    for (k = 0; k < U.plats.length; k++) {
+      q = U.plats[k];
+      if (q.kind === 'cloud') made = cloud(q.x, q.top, q.w);
+      else made = rect(q.kind === 'meteor' ? 'stone' : q.kind, q.x, q.top, q.w, q.t, q.opt);
+      if (q.trap) made.trap = true;
     }
-    add('moon', mp, { mu: 0.2 });
+    crescent(END, { mu: 0.2, sub: 'end' });
+
+    // Index by height so a step only looks at what is near the rabbit.
+    var bands = [], bi;
+    for (k = 0; k < polys.length; k++) {
+      q = polys[k];
+      var b0 = Math.max(0, Math.floor((-q.maxY - 260) / BAND)), b1 = Math.floor((-q.minY + 260) / BAND);
+      for (bi = b0; bi <= b1; bi++) (bands[bi] || (bands[bi] = [])).push(q);
+    }
+    polys.bands = bands;
+    polys.none = [];
 
     return polys;
   }
@@ -245,6 +428,10 @@
 
   // Move circle p out of every polygon it overlaps. Calls hit(nx, ny, poly)
   // for each push, with the normal pointing out of the terrain.
+  // While a step is running, _traps is that state's record of false steps
+  // that have been touched (poly id -> seconds since). One that has dropped
+  // is not there to be hit; touching one that has not starts its clock.
+  var _traps = null;
   function pushCircle(p, r, polys, hit) {
     var any = false;
     for (var it = 0; it < 3; it++) {
@@ -252,9 +439,11 @@
       for (var k = 0; k < polys.length; k++) {
         var poly = polys[k];
         if (p.x + r < poly.minX || p.x - r > poly.maxX || p.y + r < poly.minY || p.y - r > poly.maxY) continue;
+        if (poly.trap && _traps && _traps[poly.id] > C.TRAP_HOLD) continue;
         closest(poly, p.x, p.y);
         var ins = inside(poly, p.x, p.y);
         if (!ins && _c.d2 >= r * r) continue;
+        if (poly.trap && _traps && _traps[poly.id] === undefined) { _traps[poly.id] = 0; _traps.hit = true; }
         var d = Math.sqrt(_c.d2), nx, ny;
         if (d < 1e-6) { nx = 0; ny = -1; }
         else if (ins) { nx = (_c.x - p.x) / d; ny = (_c.y - p.y) / d; }
@@ -276,8 +465,10 @@
     for (var k = 0; k < polys.length; k++) {
       var poly = polys[k];
       if (p.x + reach < poly.minX || p.x - reach > poly.maxX || p.y + reach < poly.minY || p.y - reach > poly.maxY) continue;
+      if (poly.trap && _traps && _traps[poly.id] > C.TRAP_HOLD) continue;
       closest(poly, p.x, p.y);
       if (_c.d2 >= reach * reach || _c.d2 >= best || _c.d2 < 1e-9) continue;
+      if (poly.trap && _traps && _traps[poly.id] === undefined) { _traps[poly.id] = 0; _traps.hit = true; }
       var d = Math.sqrt(_c.d2);
       best = _c.d2;
       _n.x = (p.x - _c.x) / d; _n.y = (p.y - _c.y) / d;
@@ -300,7 +491,8 @@
       numb: 0,                      // seconds left in which the pestle cannot push (just been hit)
       stuck: 0, stuckT: 0,          // pestle travel still needed to work free of a wall, and time spent there
       stuckNx: 0, stuckNy: 0,       // which way is out of that wall
-      wedged: false, freed: false   // one-shot events for the game to read and clear
+      wedged: false, freed: false,  // one-shot events for the game to read and clear
+      traps: {}, trapHit: false     // false steps touched (id -> seconds since), and a one-shot event
     };
   }
 
@@ -317,7 +509,22 @@
 
   // Advance one fixed step. (aimX, aimY) is where the player wants the tip,
   // as an offset from the body centre.
-  function step(s, polys, aimX, aimY) {
+  function step(s, all, aimX, aimY) {
+    var tr = s.traps, id;
+    for (id in tr) {
+      tr[id] += C.DT;
+      if (tr[id] > C.TRAP_BACK) {                     // back in place, unless the rabbit is where it goes
+        var tp = all[id];
+        if (s.x < tp.minX - 70 || s.x > tp.maxX + 70 || s.y < tp.minY - 70 || s.y > tp.maxY + 70) delete tr[id];
+      }
+    }
+    _traps = tr;
+    advance(s, all.bands ? all.bands[Math.max(0, Math.floor(-s.y / BAND))] || all.none : all, aimX, aimY);
+    _traps = null;
+    if (tr.hit) { delete tr.hit; s.trapHit = true; }
+  }
+
+  function advance(s, polys, aimX, aimY) {
     var dt = C.DT;
 
     // 1. The pestle offset chases the aim at a limited speed.
@@ -451,11 +658,13 @@
     }
   }
 
-  function hasWon(s) {
+  function inBowl(s, M) {
     var h = -s.y;
-    return Math.abs(s.x - MOON.cx) < 100 && h > MOON.floor + 8 && h < MOON.floor + 64 &&
+    return Math.abs(s.x - M.cx) < 100 && h > M.floor + 8 && h < M.floor + 64 &&
       s.vx * s.vx + s.vy * s.vy < 80 * 80;
   }
+  function atMoon(s) { return inBowl(s, MOON); }     // the checkpoint, 108 m
+  function hasWon(s) { return inBowl(s, END); }      // the real moon, 1972 m
 
   function zoneAt(h) {
     var z = 0;
@@ -464,9 +673,10 @@
   }
 
   var Sim = {
-    C: C, ZONES: ZONES, MOON: MOON, START: START, WORLD: WORLD, MESA: MESA,
+    C: C, ZONES: ZONES, MOON: MOON, END: END, END_M: END_M, LIFT: LIFT, UPPER: UPPER,
+    START: START, WORLD: WORLD, MESA: MESA,
     makeLevel: makeLevel, newState: newState, step: step, knock: knock,
-    hasWon: hasWon, zoneAt: zoneAt, pushCircle: pushCircle
+    atMoon: atMoon, hasWon: hasWon, zoneAt: zoneAt, pushCircle: pushCircle
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = Sim;

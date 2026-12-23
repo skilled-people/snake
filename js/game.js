@@ -17,7 +17,7 @@
   // ------------------------------------------------------------ game state
 
   var s = Sim.newState();
-  var game = { t: 0, best: 0, falls: 0, won: false, sound: true, zoneSeen: 0 };
+  var game = { t: 0, best: 0, falls: 0, won: false, cp: false, sound: true, zoneSeen: 0 };
   var running = false;          // false while a card covers the scene
   var restH = C.BODY_R;         // height of the last place the rabbit stood still
   var cam = { x: 600, y: -200 };
@@ -145,7 +145,7 @@
   function snapshot() {
     return {
       x: s.x, y: s.y, vx: s.vx, vy: s.vy, dx: s.dx, dy: s.dy,
-      t: game.t, best: game.best, falls: game.falls, won: game.won,
+      t: game.t, best: game.best, falls: game.falls, won: game.won, cp: game.cp, v: 2,
       sound: game.sound, zoneSeen: game.zoneSeen, gate: pigeonGate,
       skin: { fur: skin.fur, ears: skin.ears, face: skin.face, extra: skin.extra, pestle: skin.pestle }
     };
@@ -165,7 +165,9 @@
     s.vx = +d.vx || 0; s.vy = +d.vy || 0;
     if (isFinite(d.dx) && isFinite(d.dy)) { s.dx = d.dx; s.dy = d.dy; s.tx = s.x + s.dx; s.ty = s.y + s.dy; }
     game.t = +d.t || 0; game.best = +d.best || 0; game.falls = d.falls | 0;
-    game.won = !!d.won; game.sound = d.sound !== false; game.zoneSeen = d.zoneSeen | 0;
+    // Before the sky was opened up, reaching the moon was the end. Now it is the checkpoint.
+    game.cp = !!d.cp || (d.v !== 2 && !!d.won);
+    game.won = d.v === 2 && !!d.won; game.sound = d.sound !== false; game.zoneSeen = d.zoneSeen | 0;
     restH = -s.y;
     aim.x = s.dx; aim.y = s.dy;
     pigeon = null;
@@ -184,7 +186,7 @@
   function reset() {
     var keepSound = game.sound;
     s = Sim.newState();
-    game = { t: 0, best: 0, falls: 0, won: false, sound: keepSound, zoneSeen: 0 };
+    game = { t: 0, best: 0, falls: 0, won: false, cp: false, sound: keepSound, zoneSeen: 0 };
     restH = C.BODY_R;
     aim.x = 60; aim.y = -50;
     pigeon = null; armPigeon();
@@ -348,17 +350,37 @@
     return (m < 10 ? '0' : '') + m + ':' + (sec < 10 ? '0' : '') + sec;
   }
 
-  var railTicks = [];
+  // The rail shows one stretch at a time: the ground to the moon, or, once
+  // the rabbit is up there, the moon to the real moon.
+  var railTicks = [], MOON_ZONE = 5;
+  var RAIL = [
+    { lo: 0, hi: TOP_H, z0: 0, z1: MOON_ZONE },
+    { lo: Sim.MOON.floor, hi: Sim.END.floor + C.BODY_R, z0: MOON_ZONE, z1: Sim.ZONES.length - 1 }
+  ];
+  var railPage = -1;
   (function buildRail() {
     var rail = $('rail');
     for (var i = 0; i < Sim.ZONES.length; i++) {
       var t = document.createElement('div'), sp = document.createElement('span');
       t.className = 'tick';
-      t.style.bottom = (Sim.ZONES[i].from / TOP_H) * 100 + '%';
       sp.textContent = Sim.ZONES[i].name;
       t.appendChild(sp); rail.appendChild(t); railTicks.push(t);
     }
   })();
+  function setRailPage(pg) {
+    if (pg === railPage) return;
+    railPage = pg;
+    var R = RAIL[pg];
+    for (var i = 0, prev = -1; i < railTicks.length; i++) {
+      railTicks[i].hidden = i < R.z0 || i > R.z1;
+      if (railTicks[i].hidden) continue;
+      var from = i === Sim.ZONES.length - 1 ? Sim.END.floor : Sim.ZONES[i].from;
+      var at = Math.max(0, Math.min(1, (from - R.lo) / (R.hi - R.lo)));
+      if (at < prev + 0.1) at = prev + 0.1;                // keep the labels from sitting on each other
+      prev = at;
+      railTicks[i].style.bottom = at * 100 + '%';
+    }
+  }
 
   var hudCache = {};
   function setText(id, v) { if (hudCache[id] !== v) { hudCache[id] = v; $(id).textContent = v; } }
@@ -369,8 +391,10 @@
     setText('best', String(metres(game.best)));
     setText('time', clock(game.t));
     setText('falls', String(game.falls));
-    $('railMe').style.bottom = Math.max(0, Math.min(1, (h - C.BODY_R) / (TOP_H - C.BODY_R))) * 100 + '%';
-    $('railBest').style.bottom = Math.max(0, Math.min(1, (game.best - C.BODY_R) / (TOP_H - C.BODY_R))) * 100 + '%';
+    setRailPage(game.cp && h > Sim.MOON.floor - 300 ? 1 : 0);
+    var R = RAIL[railPage];
+    $('railMe').style.bottom = Math.max(0, Math.min(1, (h - C.BODY_R - R.lo) / (R.hi - C.BODY_R - R.lo))) * 100 + '%';
+    $('railBest').style.bottom = Math.max(0, Math.min(1, (game.best - C.BODY_R - R.lo) / (R.hi - C.BODY_R - R.lo))) * 100 + '%';
     var z = Sim.zoneAt(h);
     for (var i = 0; i < railTicks.length; i++) railTicks[i].classList.toggle('on', i === z);
   }
@@ -614,7 +638,8 @@
     if (pigeonGate > h + 220) pigeonGate = h + 220;      // after a fall the next one is never far off
     var p = pigeon;
     if (!p) {
-      if (game.won || s.stuck > 0 || h < pigeonGate || h > 3170) return;
+      if (game.won || s.stuck > 0 || h < pigeonGate) return;
+      if ((h > 3170 && h < Sim.MOON.floor + 320) || h > Sim.END.floor - 260) return;   // not at either moon
       // more often than not it comes from the side that sends the rabbit at the nearer wall
       var wallR = (h < Sim.MESA.top ? Sim.MESA.x : Sim.WORLD.maxX) - s.x, wallL = s.x - Sim.WORLD.minX;
       var toward = wallR < wallL ? 1 : -1;
@@ -702,7 +727,28 @@
       }
     }
     if (s.knock > 0 && !s.ground) spin += (s.vx > 0 ? 1 : -1) * 11 * dt;
+    if (s.trapHit) { s.trapHit = false; blip(520, 180, 0.22, 0.09, 'triangle'); }
     tickPigeon(dt, h);
+
+    // The moon is a checkpoint. Once it has been reached, a fall past it ends
+    // back in its bowl instead of at the bottom.
+    if (!game.cp && Sim.atMoon(s)) {
+      game.cp = true;
+      toast('달에 닿았습니다. 이제부터는 떨어져도 여기로 돌아옵니다. 진짜 달은 ' + Sim.END_M + ' m에 있습니다.');
+      chime([523, 659, 784]);
+      save();
+    }
+    if (game.cp && !game.won && h < Sim.MOON.floor - 300) {
+      var tr = s.traps;
+      s = Sim.newState(Sim.MOON.cx, TOP_H + 26);
+      s.traps = tr;
+      aim.x = s.dx; aim.y = s.dy;
+      game.falls++; restH = -s.y; h = restH;
+      pigeon = null; spin = 0;
+      snapCamera();
+      blip(90, 700, 0.18, 0.1, 'square');
+      toast(PROVERBS[(game.falls - 1) % PROVERBS.length]);
+    }
 
     // falls and new zones are judged where the rabbit comes to rest
     var speed2 = s.vx * s.vx + s.vy * s.vy;
@@ -717,7 +763,7 @@
     }
 
     if (!game.won && Sim.hasWon(s)) {
-      game.won = true; game.zoneSeen = Sim.ZONES.length - 1;
+      game.won = true; game.cp = true; game.zoneSeen = Sim.ZONES.length - 1;
       $('endTime').textContent = clock(game.t);
       $('endFalls').textContent = String(game.falls);
       $('ending').hidden = false;
@@ -942,20 +988,52 @@
         cg.addColorStop(0, '#e6eafb'); cg.addColorStop(1, '#8e99cc');
         tracePoly(p); ctx.fillStyle = cg; ctx.fill();
         break;
-      case 'moon':
+      case 'star':
         ctx.save(); ctx.globalCompositeOperation = 'lighter';
-        glow(Sim.MOON.cx, -(Sim.MOON.cy - 110), 620, '246,227,161', 0.2);
+        glow(x + w / 2, y + h / 2, w * 0.62, '246,227,161', 0.13);
         ctx.restore();
-        drawMoonEye();
-        var mg = ctx.createLinearGradient(0, -3340, 0, -3205);
+        var sg = ctx.createLinearGradient(0, y, 0, y + h);
+        sg.addColorStop(0, '#fff6cf'); sg.addColorStop(1, '#e2c26a');
+        ctx.fillStyle = sg; rr(x, y, w, h, 5); ctx.fill();
+        ctx.fillStyle = '#fff6cf';                                                        // points, like a star seen edge on
+        ctx.beginPath();
+        ctx.moveTo(x, y + 2); ctx.lineTo(x - 16, y + h / 2); ctx.lineTo(x, y + h - 2);
+        ctx.moveTo(x + w, y + 2); ctx.lineTo(x + w + 16, y + h / 2); ctx.lineTo(x + w, y + h - 2);
+        ctx.moveTo(x + w / 2 - 7, y + h); ctx.lineTo(x + w / 2, y + h + 15); ctx.lineTo(x + w / 2 + 7, y + h);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillRect(x + 5, y, w - 10, 2.5);
+        break;
+      case 'moon':
+        var M = p.sub === 'end' ? Sim.END : Sim.MOON;
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(M.cx, -(M.cy - 110), p.sub === 'end' ? 900 : 620, '246,227,161', p.sub === 'end' ? 0.3 : 0.2);
+        ctx.restore();
+        if (p.sub === 'end') drawMortar(M); else drawMoonEye();
+        var mg = ctx.createLinearGradient(0, -(M.cy - 60), 0, -(M.cy - 195));
         mg.addColorStop(0, '#fff6cf'); mg.addColorStop(1, '#f0d583');
         tracePoly(p); ctx.fillStyle = mg; ctx.fill();
         break;
     }
   }
 
+  // The real moon is whole: a pale disc behind the bright crescent, and the
+  // mortar the rabbit left there, drawn behind where it will sit.
+  function drawMortar(M) {
+    ctx.fillStyle = 'rgba(246,227,161,.16)';
+    ctx.beginPath(); ctx.arc(M.cx, -M.cy, M.R, 0, 6.2832); ctx.fill();
+    var bx = M.cx + 62, by = -(M.floor + 4);
+    ctx.fillStyle = 'rgba(120,92,60,.9)';
+    ctx.beginPath();
+    ctx.moveTo(bx - 30, by - 50); ctx.lineTo(bx + 30, by - 50);
+    ctx.quadraticCurveTo(bx + 16, by - 22, bx + 24, by); ctx.lineTo(bx - 24, by);
+    ctx.quadraticCurveTo(bx - 16, by - 22, bx - 30, by - 50); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(60,44,32,.9)';
+    ctx.beginPath(); ctx.ellipse(bx, by - 50, 30, 6, 0, 0, 6.2832); ctx.fill();
+  }
+
   // The dark of the moon has an eye in it. It opens as the rabbit gets near,
-  // follows it, and closes, content, once the rabbit is home.
+  // follows it, closes, content, while the rabbit sits in the bowl, and opens
+  // again to watch it leave.
   function drawMoonEye() {
     var M = Sim.MOON, ex = M.cx, ey = -(M.cy + 62);
     ctx.fillStyle = 'rgba(246,227,161,.045)';
@@ -963,9 +1041,10 @@
     var open = Math.max(0, Math.min(1, (-s.y - 2350) / 500));
     if (!reduceMotion && Math.sin(nowT * 0.61) > 0.992) open = 0;
     ctx.strokeStyle = 'rgba(246,227,161,.55)'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
-    if (game.won || open < 0.06) {
+    var home = game.cp && -s.y < M.floor + 120 && -s.y > M.floor - 40;
+    if (home || open < 0.06) {
       ctx.beginPath();
-      if (game.won) { ctx.moveTo(ex - 62, ey + 6); ctx.quadraticCurveTo(ex, ey - 26, ex + 62, ey + 6); }
+      if (home) { ctx.moveTo(ex - 62, ey + 6); ctx.quadraticCurveTo(ex, ey - 26, ex + 62, ey + 6); }
       else { ctx.moveTo(ex - 62, ey); ctx.quadraticCurveTo(ex, ey + 14, ex + 62, ey); }
       ctx.stroke();
       return;
@@ -1042,6 +1121,18 @@
       ctx.fillStyle = '#ffcf7a'; rr(x + w / 2 - 15, y + 30, 30, 32, 4); ctx.fill();     // the fire window
       ctx.strokeStyle = '#5d6690'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(x + w / 2, y + 30); ctx.lineTo(x + w / 2, y + 62); ctx.stroke();
+    } else if (p.sub === 'meteor') {
+      // a lump of rock still warm underneath
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      glow(x + w / 2, y + h, w * 0.5, '240,120,70', 0.16);
+      ctx.restore();
+      var mg2 = ctx.createLinearGradient(0, y, 0, y + h);
+      mg2.addColorStop(0, '#7f7a98'); mg2.addColorStop(0.6, '#4a4462'); mg2.addColorStop(1, '#8a4a3c');
+      ctx.fillStyle = mg2; rr(x, y, w, h, 12); ctx.fill();
+      ctx.fillStyle = 'rgba(30,26,50,.4)';
+      ctx.beginPath(); ctx.ellipse(x + w * 0.28, y + h * 0.5, 9, 6, 0, 0, 6.2832); ctx.ellipse(x + w * 0.7, y + h * 0.62, 12, 7, 0, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = 'rgba(214,222,250,.75)'; ctx.fillRect(x + 10, y, w - 20, 2.5);
+      return;
     } else if (p.sub === 'spire') {
       ctx.fillRect(x, y, w, h);
       ctx.fillStyle = '#8b94b8';
@@ -1339,10 +1430,38 @@
 
   function drawSky(time) {
     var k = Math.max(0, Math.min(1, -cam.y / 3400));
+    var deep = Math.max(0, Math.min(1, (-cam.y - 3400) / 30000));          // out past the moon it goes black
+    var dawn = Math.max(0, Math.min(1, (-cam.y - (Sim.END.floor - 9000)) / 9000));   // and warms near the real one
     var g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, 'rgb(' + mix(18, 6, k) + ',' + mix(25, 9, k) + ',' + mix(72, 34, k) + ')');
-    g.addColorStop(1, 'rgb(' + mix(64, 20, k) + ',' + mix(58, 30, k) + ',' + mix(112, 84, k) + ')');
+    g.addColorStop(0, 'rgb(' + mix(mix(18, 6, k), 2, deep) + ',' + mix(mix(25, 9, k), 3, deep) + ',' + mix(mix(72, 34, k), 12, deep) + ')');
+    g.addColorStop(1, 'rgb(' + mix(mix(mix(64, 20, k), 5, deep), 60, dawn * 0.5) + ',' + mix(mix(mix(58, 30, k), 7, deep), 44, dawn * 0.5) + ',' +
+      mix(mix(mix(112, 84, k), 24, deep), 50, dawn * 0.5) + ')');
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+    // 은하수: a pale band across the sky through the middle of the climb
+    var mw = 1 - Math.min(1, Math.abs(-cam.y - 18000) / 9000);
+    if (mw > 0) {
+      ctx.save();
+      ctx.translate(W / 2, H / 2); ctx.rotate(-0.5);
+      var bg = ctx.createLinearGradient(0, -H * 0.3, 0, H * 0.3);
+      bg.addColorStop(0, 'rgba(190,200,255,0)'); bg.addColorStop(0.5, 'rgba(190,200,255,' + (0.13 * mw).toFixed(3) + ')'); bg.addColorStop(1, 'rgba(190,200,255,0)');
+      ctx.fillStyle = bg; ctx.fillRect(-W * 1.2, -H * 0.3, W * 2.4, H * 0.6);
+      ctx.restore();
+    }
+    // 별똥별: streaks, where the steps are falling rocks
+    var ms = 1 - Math.min(1, Math.abs(-cam.y - 30000) / 7000);
+    if (ms > 0 && !reduceMotion) {
+      ctx.strokeStyle = 'rgba(255,240,200,' + (0.55 * ms).toFixed(3) + ')'; ctx.lineWidth = 1.5; ctx.lineCap = 'round';
+      for (var mi = 0; mi < 3; mi++) {
+        var mt = (time * 0.33 + mi * 0.37) % 1, mseed = Math.floor(time * 0.33 + mi * 0.37) * 7.13 + mi * 3.7;
+        if (mt > 0.35) continue;
+        var mx0 = (Math.abs(Math.sin(mseed * 12.9898) * 43758.5453) % 1) * W * 1.2, my0 = (Math.abs(Math.sin(mseed * 78.233) * 43758.5453) % 1) * H * 0.6;
+        var mp = mt / 0.35;
+        ctx.globalAlpha = 1 - mp;
+        ctx.beginPath(); ctx.moveTo(mx0 - mp * 260, my0 + mp * 150); ctx.lineTo(mx0 - mp * 260 + 60, my0 + mp * 150 - 35); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
 
     // stars drift slowly as the camera climbs
     var fieldH = H * 2.2, oy = (-cam.y * 0.12 * sc) % fieldH, ox = -cam.x * 0.05 * sc;
@@ -1352,7 +1471,7 @@
       var sy = ((st.y * fieldH + oy) % fieldH + fieldH) % fieldH - fieldH * 0.25;
       if (sy < -4 || sy > H + 4) continue;
       var tw = reduceMotion ? 0.8 : 0.6 + 0.4 * Math.sin(time * 1.3 + st.ph);
-      ctx.globalAlpha = (0.3 + 0.7 * k) * tw;
+      ctx.globalAlpha = Math.min(1, 0.3 + 0.7 * k + 0.25 * deep) * tw;
       ctx.fillStyle = st.warm ? '#f6e3a1' : '#dfe5fa';
       if (i % 19 === 3) {
         // a few of the stars are looking back
@@ -1381,6 +1500,31 @@
     }
   }
 
+  // A false step looks like any other, almost. Touched, it shudders, then
+  // drops out of the picture, and fades back in a while later.
+  function drawTrap(p) {
+    var tt = s.traps[p.id];
+    if (tt === undefined) {
+      // the one tell: it is not quite still
+      if (reduceMotion) { ctx.globalAlpha = 0.86; drawPoly(p); ctx.globalAlpha = 1; return; }
+      ctx.save();
+      ctx.translate(Math.sin(nowT * 0.9 + p.id) * 1.4, Math.cos(nowT * 1.3 + p.id * 2.1) * 1.1);
+      drawPoly(p);
+      ctx.restore();
+      return;
+    }
+    var hold = C.TRAP_HOLD, a = 1, dy = 0, dx = 0;
+    if (tt <= hold) { if (!reduceMotion) { dx = (Math.random() - 0.5) * 5; dy = (Math.random() - 0.5) * 3; } }
+    else if (tt < hold + 1.1) { var ft = tt - hold; dy = 0.5 * C.G * ft * ft; a = 1 - ft / 1.1; }
+    else if (tt > C.TRAP_BACK - 0.5) a = Math.min(1, (tt - (C.TRAP_BACK - 0.5)) / 0.5) * 0.6;
+    else return;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, a);
+    ctx.translate(dx, dy);
+    drawPoly(p);
+    ctx.restore();
+  }
+
   function draw(time) {
     nowT = time;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1390,13 +1534,14 @@
     ctx.translate(W / 2, H / 2); ctx.scale(sc, sc); ctx.translate(-cam.x, -cam.y);
     var vw = W / sc, vh = H / sc, x0 = cam.x - vw / 2 - 260, x1 = cam.x + vw / 2 + 260, y0 = cam.y - vh / 2 - 700, y1 = cam.y + vh / 2 + 300;
 
-    drawBackdrop();
+    var low = y1 > -3700;                                 // is anything below the moon in view?
+    if (low) drawBackdrop();
     for (var i = 0; i < polys.length; i++) {
       var p = polys[i];
       if (p.maxX < x0 || p.minX > x1 || p.maxY < y0 || p.minY > y1) continue;
-      drawPoly(p);
+      if (p.trap) drawTrap(p); else drawPoly(p);
     }
-    drawFruit();
+    if (low) drawFruit();
 
     for (i = 0; i < particles.length; i++) {
       var q = particles[i], a = 1 - q.t / q.life;

@@ -246,19 +246,41 @@ function roof() {
 
 // Over a horn of the moon and into the bowl. side = -1 comes from the left
 // horn (the main path), +1 from the right horn (고원길): a mirror image.
-function moon(side) {
-  const mx = (x) => (side < 0 ? x : 2000 - x);          // mirror about the moon's centre for the right horn
+// The real moon at the top is the same shape, moved (ox, oh).
+function moon(side, ox, oh, there) {
+  ox = ox || 0; oh = oh || 0; there = there || Sim.atMoon;
+  const mx = (x) => (side < 0 ? x : 2000 - x) + ox;     // mirror about the moon's centre for the right horn
   if (!walkTo(mx(772))) return fail('달', 'could not walk to the cloud edge');
   run(() => [0, 40], 0.4);
-  tipTo(mx(812), 3354, 0.8);                             // over the tip of the horn
-  if (!plant(mx(866), 3296, 0.8)) return fail('달', 'could not hook the moon');
-  carry(s.x, 3380, 90);
-  carry(mx(852), 3392, 90);
-  carry(mx(892), 3372, 90);
+  tipTo(mx(812), 3354 + oh, 0.8);                        // over the tip of the horn
+  if (!plant(mx(866), 3296 + oh, 0.8)) return fail('달', 'could not hook the moon');
+  carry(s.x, 3380 + oh, 90);
+  carry(mx(852), 3392 + oh, 90);
+  carry(mx(892), 3372 + oh, 90);
   run(() => [side * 64, -4], 0.25);
-  run(() => [-side * 10, 60], 4, (st) => Sim.hasWon(st));
-  if (!Sim.hasWon(s)) return fail('달', 'not in the bowl');
+  run(() => [-side * 10, 60], 4, (st) => there(st));
+  if (!there(s)) return fail('달', 'not in the bowl');
   if (VERBOSE) console.log(`ok   달  x=${s.x.toFixed(0)} h=${H().toFixed(0)} t=${time.toFixed(1)}s`);
+  return true;
+}
+
+// Out of the moon's bowl: the first star hangs right over the middle, so the
+// pestle goes out sideways, up past the star's edge and hooks it from above.
+function firstStar() {
+  const P = Sim.UPPER.plats[0], top = P.top, edge = P.x + P.w;
+  run(() => [0, 50], 3);                                 // pestle up, and slide to the middle of the bowl
+  run(() => [64, 20], 0.4);
+  tipTo(edge + 18, top + 24, 0.7);
+  tipTo(edge - 2, top + 26, 0.3);
+  if (!plant(edge - 18, top + 2, 0.6) || tipH() < top) return fail('별 1', 'could not hook');
+  carry(edge + 30, H() + 22, 90);                        // sideways out from under it...
+  carry(edge + 30, top + C.BODY_R + 34, 90);             // ...then up beside it
+  carry(s.tx - 20, top + C.BODY_R + 30);
+  run(() => [64, -4], 0.25);
+  run(() => [46, 8], 0.3);
+  rest(0.4);
+  if (H() < top + C.BODY_R - 4 || s.x > edge + 4) return fail('별 1', 'did not land on the star');
+  if (VERBOSE) console.log(`ok   별 1  x=${s.x.toFixed(0)} h=${H().toFixed(0)} t=${time.toFixed(1)}s`);
   return true;
 }
 
@@ -266,6 +288,8 @@ function leg(r) {
   if (r === 'roof') { trace = TRACE === '지붕'; return roof(); }
   if (r === 'moon') { trace = TRACE === '달'; return moon(-1); }
   if (r === 'moonRight') { trace = TRACE === '달'; return moon(1); }
+  if (r === 'firstStar') { trace = TRACE === '별 1'; return firstStar(); }
+  if (r === 'realMoon') { trace = TRACE === '진짜 달'; return moon(-1, Sim.UPPER.off, Sim.LIFT, Sim.hasWon); }
   const [label, standX, edgeX, topH, dir, tol] = r;
   trace = TRACE !== '' && label === TRACE;
   if (H() > topH + C.BODY_R - 4) {
@@ -290,6 +314,48 @@ for (const [name, route] of routes) {
   if (failed === before) console.log(`PASS ${name}: reached the moon in ${time.toFixed(0)}s of game time.`);
   else console.log(`     (on route ${name})`);
 }
+
+// From the moon (108 m) to the real moon (1972 m), once from each horn's side.
+// The climber must get there without setting off a single false step.
+for (const [name, lowerRoute] of [routes[0], routes[4]]) {
+  Object.assign(s, Sim.newState());
+  hand[0] = 60; hand[1] = 50; time = 0;
+  const before = failed;
+  run(() => [46, 8], 1);
+  let touched = 0;
+  for (const r of [].concat(lowerRoute, ['firstStar'], Sim.UPPER.legs.slice(1), ['realMoon'])) {
+    if (!leg(r)) break;
+    if (s.trapHit) { s.trapHit = false; touched++; if (VERBOSE) console.log(`     touched a false step on ${r[0] || r}`); }
+  }
+  if (failed === before && touched) fail('함정', `the climber set off ${touched} false step(s)`);
+  if (failed === before) console.log(`PASS ${name} → 진짜 달: ${Sim.END_M} m in ${time.toFixed(0)}s of game time, ` +
+    `${Sim.UPPER.steps} steps above the moon, ${Sim.UPPER.traps} false steps left alone.`);
+  else console.log(`     (on the long climb after ${name})`);
+}
+
+// A false step holds, drops, and comes back.
+function trapChecks() {
+  const check = (ok, what) => { if (ok) console.log(`PASS ${what}`); else fail('함정', what); };
+  // the false lantern beside lantern 2: x 30..140, top 2040
+  Object.assign(s, Sim.newState(85, 2040 + C.BODY_R + 1)); hand[0] = 0; hand[1] = 60;
+  run(() => [0, 60], C.TRAP_HOLD * 0.6);
+  check(s.trapHit && H() > 2040 + C.BODY_R - 2, 'a false step holds for a moment when touched');
+  run(() => [0, 60], 1.2);
+  check(H() < 1900, 'then it drops and the rabbit goes with it');
+  run(() => [0, 60], C.TRAP_BACK + 1);
+  Object.assign(s, Sim.newState(85, 2040 + C.BODY_R + 1), { traps: s.traps }); hand[0] = 0; hand[1] = 60;
+  run(() => [0, 60], C.TRAP_HOLD * 0.6);
+  check(H() > 2040 + C.BODY_R - 2, 'and it is back in place a while later');
+  // the pestle alone is enough to set one off
+  Object.assign(s, Sim.newState(200, 1972)); hand[0] = -46; hand[1] = 8;      // on lantern 2, the false one to the left
+  run(() => [-46, 8], 0.5);
+  s.trapHit = false;
+  tipTo(120, 2064, 0.7); plant(110, 2042, 0.6);
+  check(s.trapHit, 'the pestle alone sets it off');
+  run((st) => [-90, 60], 1.0);
+  check(!s.tipContact || -s.ty < 2030, 'and the pestle cannot hold on to one that has dropped');
+}
+trapChecks();
 
 // A shove into a hard wall wedges the rabbit; waggling the pestle frees it.
 function wedgeChecks() {
@@ -348,4 +414,4 @@ function dropChecks() {
 dropChecks();
 
 if (failed) { console.log(`\n${failed} failure(s)`); process.exit(1); }
-console.log('Every route reaches the moon.');
+console.log('Every route reaches the moon, and the real moon can be reached from it.');
