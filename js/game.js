@@ -28,7 +28,7 @@
   var particles = [];
   var nowT = 0;                 // seconds, for things that blink and bob
   var pigeon = null;            // the one pigeon, when it is about
-  var pigeonGate = 300;         // the height at which the next one turns up
+  var pigeonGate = 150;         // the height at which the next one turns up
   var spin = 0;                 // the rabbit tumbles while it is flying from a shove
   var buzz = 0, frameNo = 0;
   var keys = {}, keyMode = false;   // arrow keys / WASD steer the pestle when there is no mouse
@@ -590,7 +590,7 @@
 
   var PIGEON_SPEED = 440;
 
-  function armPigeon() { pigeonGate = Math.max(300, -s.y + 240 + Math.random() * 200); }
+  function armPigeon() { pigeonGate = Math.max(150, -s.y + 110 + Math.random() * 110); }
 
   function coo() {
     blip(340, 270, 0.2, 0.07, 'sine');
@@ -611,7 +611,7 @@
   }
 
   function tickPigeon(dt, h) {
-    if (pigeonGate > h + 460) pigeonGate = h + 460;      // after a fall the next one is never far off
+    if (pigeonGate > h + 220) pigeonGate = h + 220;      // after a fall the next one is never far off
     var p = pigeon;
     if (!p) {
       if (game.won || s.stuck > 0 || h < pigeonGate || h > 3170) return;
@@ -639,7 +639,7 @@
         puff(p.x, p.y, 8, 'rgba(205,208,228,');
       } else if (d < C.BODY_R + 15) {
         var kd = Math.abs(p.vx) > 40 ? (p.vx > 0 ? 1 : -1) : p.dir;
-        Sim.knock(s, kd * 620, -300);
+        Sim.knock(s, kd * 980, -460);
         p.phase = 'leave'; p.t = 0; p.vx = kd * 240; p.vy = -200;
         blip(190, 60, 0.26, 0.2, 'square');
         squash = Math.max(squash, 0.3);
@@ -1064,10 +1064,10 @@
 
   function drawBackdrop() {
     var i, w;
-    // 장독대: crocks on the far left of the shelf. One of them is occupied.
+    // 장독대: crocks on the ground to the far left. One of them is occupied.
     var jars = [[-430, 62, 38], [-362, 84, 46], [-286, 54, 34], [-222, 96, 50], [-150, 66, 40]];
     for (i = 0; i < jars.length; i++) {
-      var jx = jars[i][0], jh = jars[i][1], jw = jars[i][2], jy = -660;
+      var jx = jars[i][0], jh = jars[i][1], jw = jars[i][2], jy = 0;
       var lift = i === 3 && !reduceMotion ? 5 + Math.sin(nowT * 1.1) * 4 : 0;
       ctx.fillStyle = '#2c1f30';
       ctx.beginPath();
@@ -1125,8 +1125,8 @@
     // persimmon tree: trunk, a limb, and its fruit
     ctx.fillStyle = '#231a2c';
     ctx.beginPath();
-    ctx.moveTo(26, -660); ctx.quadraticCurveTo(40, -980, 30, -1290); ctx.lineTo(54, -1290);
-    ctx.quadraticCurveTo(66, -980, 62, -660); ctx.closePath(); ctx.fill();
+    ctx.moveTo(20, 0); ctx.quadraticCurveTo(44, -700, 30, -1290); ctx.lineTo(54, -1290);   // rooted on the ground, beside the shelf
+    ctx.quadraticCurveTo(72, -700, 66, 0); ctx.closePath(); ctx.fill();
     ctx.strokeStyle = '#231a2c'; ctx.lineWidth = 13; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(48, -1104); ctx.quadraticCurveTo(140, -1120, 222, -1166); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(42, -1250); ctx.quadraticCurveTo(110, -1300, 170, -1310); ctx.stroke();

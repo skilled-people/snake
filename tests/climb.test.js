@@ -333,5 +333,19 @@ function wedgeChecks() {
 }
 wedgeChecks();
 
+// Beside the house the shelf is open: a slip there goes back to the bottom.
+function dropChecks() {
+  const drop = (x, h, what, maxH) => {
+    Object.assign(s, Sim.newState(x, h)); hand[0] = 0; hand[1] = 60;
+    run(() => [0, 60], 6);                                 // pestle held overhead, out of the way
+    if (H() <= maxH && s.ground) console.log(`PASS ${what} (lands at x=${s.x.toFixed(0)}, h=${H().toFixed(0)})`);
+    else fail('낙하', `${what}: stopped at h=${H().toFixed(0)}`);
+  };
+  drop(645, 760, 'the shaft between the house and the lantern drops to the first rocks', 180);
+  drop(60, 760, 'off the left end of the shelf drops to the ground', 30);
+  drop(20, 1000, 'past the left eave of the roof drops to the ground', 30);
+}
+dropChecks();
+
 if (failed) { console.log(`\n${failed} failure(s)`); process.exit(1); }
 console.log('Every route reaches the moon.');

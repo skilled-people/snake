@@ -113,7 +113,11 @@
     rect('branch', 820, 450, 180, 22, { tree: 'pine' });
     rect('branch', 1000, 560, 160, 22, { tree: 'pine' });
     add('rock', [[1000, 0], [1000, 118], [1096, 118], [1120, 96], [1120, 0]]);   // a step out of the hollow behind the wall
-    add('rock', [[WORLD.minX, 660], [950, 660], [950, 632], [900, 618], [600, 596], [250, 560], [0, 470], [WORLD.minX, 440]], { sub: 'shelf' });
+    // The shelf the house stands on is open on both sides of the house: off
+    // the left end, and down a shaft between the house and the stone lantern.
+    // A slip beside the house goes all the way back to the bottom.
+    add('rock', [[100, 660], [605, 660], [605, 596.4], [600, 596], [250, 560], [100, 506]], { sub: 'shelf' });
+    add('rock', [[685, 660], [950, 660], [950, 632], [900, 618], [685, 602.2]], { sub: 'shelf' });
 
     // Zone 2: 기와집. Stone base, stone lantern, a tiled roof, a persimmon tree.
     rect('stone', 120, 700, 480, 40, { sub: 'base' });
