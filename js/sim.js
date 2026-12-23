@@ -114,22 +114,23 @@
     rect('branch', 210, 1180, 310, 24, { tree: 'persimmon' });
     add('rock', [[600, 1240], [1200, 1240], [1200, 1000], [900, 1130], [600, 1208]], { sub: 'outcrop' });
 
-    // Zone 3: 돌탑. Three storeys, each a narrow body under a wider slab.
-    rect('stone', 760, 1290, 320, 50, { sub: 'pbase' });
-    rect('stone', 850, 1370, 140, 80, { sub: 'pbody' });
-    rect('stone', 790, 1396, 260, 26, { sub: 'pslab' });
-    rect('stone', 870, 1476, 100, 80, { sub: 'pbody' });
-    rect('stone', 810, 1502, 220, 26, { sub: 'pslab' });
-    rect('stone', 885, 1582, 70, 80, { sub: 'pbody' });
-    rect('stone', 835, 1608, 170, 26, { sub: 'pslab' });
+    // Zone 3: 돌탑. Three storeys, each a narrow body under a broad slab, so
+    // every level leaves a good 120 units to stand on beside the body above.
+    rect('stone', 700, 1290, 440, 50, { sub: 'pbase' });
+    rect('stone', 830, 1370, 180, 80, { sub: 'pbody' });
+    rect('stone', 730, 1396, 380, 26, { sub: 'pslab' });
+    rect('stone', 855, 1476, 130, 80, { sub: 'pbody' });
+    rect('stone', 760, 1502, 320, 26, { sub: 'pslab' });
+    rect('stone', 878, 1582, 84, 80, { sub: 'pbody' });
+    rect('stone', 790, 1608, 260, 26, { sub: 'pslab' });
     rect('stone', 912, 1690, 16, 82, { sub: 'spire' });
 
     // Zone 4: 연과 풍등. Shield kites and sky lanterns hanging in the air.
     // Broad tops with short hops between them, and paper that does not slip.
     var paper = 0.6;
-    rect('kite', 630, 1690, 140, 100, { hue: 0, mu: paper });
-    rect('lamp', 490, 1780, 110, 84, { mu: paper });
-    rect('kite', 330, 1860, 130, 100, { hue: 1, mu: paper });
+    rect('kite', 586, 1690, 150, 70, { hue: 0, mu: paper });   // shallow, so it does not hang beside the pagoda's top slab
+    rect('lamp', 456, 1780, 112, 84, { mu: paper });
+    rect('kite', 320, 1860, 120, 100, { hue: 1, mu: paper });
     rect('lamp', 180, 1950, 120, 84, { mu: paper });
     rect('kite', 360, 2050, 130, 100, { hue: 2, mu: paper });
     rect('lamp', 520, 2140, 110, 84, { mu: paper });
