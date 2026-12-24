@@ -895,8 +895,29 @@
     }
   }
 
+  // The pegs along the top of a step: what the pestle catches on. Drawn
+  // before the step itself, so each one stands out of its surface.
+  var PEG_FILL = { cloud: '#f2f0fa', star: '#ffffff', ramp: '#7a5d14', ground: '#8c93b4', lamp: '#dfe4f2', kite: '#8c93b4', roof: '#9ad6d0' };
+  function drawPegs(p) {
+    var g = p.pegs, hw = C.PEG_W / 2, hh = C.PEG_H + 2;
+    ctx.fillStyle = PEG_FILL[p.kind] || (p.sub === 'rung' || p.sub === 'pillar' ? '#e8a79c' : '#b9c0dc');
+    ctx.beginPath();
+    for (var k = 0; k < g.length; k++) {
+      var q = g[k];
+      if (q.x < view.x0 - 10 || q.x > view.x1 + 10) continue;
+      var bx = q.x - q.nx * 2, by = q.y - q.ny * 2;         // start a little inside the surface
+      ctx.moveTo(bx - q.tx * hw, by - q.ty * hw);
+      ctx.lineTo(bx - q.tx * hw + q.nx * hh, by - q.ty * hw + q.ny * hh);
+      ctx.lineTo(bx + q.tx * hw + q.nx * hh, by + q.ty * hw + q.ny * hh);
+      ctx.lineTo(bx + q.tx * hw, by + q.ty * hw);
+      ctx.closePath();
+    }
+    ctx.fill();
+  }
+
   function drawPoly(p) {
     var x = p.rx, y = p.ry, w = p.rw, h = p.rh, i, ci;
+    if (p.pegs) drawPegs(p);
     switch (p.kind) {
       case 'ground':
         // the street: asphalt, a kerb, and lane paint

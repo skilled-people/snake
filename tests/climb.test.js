@@ -71,7 +71,24 @@ function carry(x, h, speed) {
 
 // Neutral pose: pestle held out level, on whichever side it already is, so it
 // does not poke ledges overhead.
+// A pestle caught between pegs has to be lifted out before it is swung away,
+// or the swing drags the rabbit along with it.
+function release() {
+  if (!s.tipContact) return;
+  const ox = hand[0], oh = Math.max(hand[1] + C.PEG_H + 8, 10);
+  run(() => [ox, oh], 0.15);
+}
+// Standing right over the pestle: stand tall on it, then draw it up short
+// and swing it out to whichever side has room, before the rabbit has dropped.
+function hop() {
+  carry(s.x, H() + 12, 90);
+  const ox = hand[0], open = (sd) => !Sim.pushCircle({ x: s.x + sd * 46, y: s.y - 8 }, C.TIP_R, polys, null);
+  const side = open(ox >= 0 ? 1 : -1) ? (ox >= 0 ? 1 : -1) : (ox >= 0 ? -1 : 1);
+  run(() => [ox, -30], 0.05);
+  run(() => [side * 46, 8], 0.2);
+}
 function rest(t) {
+  release();
   const side = hand[0] >= 0 ? 1 : -1;
   run(() => [side * 46, 8], t || 0.5);
 }
@@ -83,24 +100,60 @@ function footing(x, h) {
 }
 
 // Shuffle along a surface: plant by the feet, lift a little, glide, set down.
+// One step of a walk: where to set the pestle down, and where that takes the
+// rabbit. The pestle goes just to one side of a peg, so that the peg takes the
+// push, and the rabbit has to end up well to one side of the pestle: standing
+// right over it, the pestle cannot be lifted out again without a shove.
+// Every step that can be taken from x: set the pestle down at .x, end up at .to.
+// The pestle goes into the slot beside a peg. A rabbit that ends up standing
+// right over its pestle cannot lift it out, and has to hop to free it (.hop).
+function steps(from, want, feet) {
+  const out = [];
+  for (const g of PEGS) {
+    if (g.h < feet - 4) continue;
+    if (g.h > feet + 4) break;
+    if (g.trap) continue;
+    for (const side of [-1, 1]) {
+      const tx = g.x + side * (C.PEG_W / 2 + C.TIP_R + 1), o = Math.abs(tx - from);
+      if (o < 28 || o > 66) continue;                     // nearer than that the pestle is too short to set down
+      if (!footing(tx, feet - 3)) continue;               // past the end peg there is nothing to stand the pestle on
+      const near = Math.max(tx - 100, Math.min(tx + 100, want));
+      for (const to of [near, tx - 84, tx - 60, tx - 36, tx + 36, tx + 60, tx + 84]) {
+        if (!footing(to, feet - 3)) continue;
+        const hop = Math.abs(to - tx) < 34;
+        out.push({ x: tx, to, hop, cost: Math.abs(to - want) + (hop ? 3 : 0) });
+      }
+    }
+  }
+  return out;
+}
+// The step to take now: the one that gets nearest, counting the step after it,
+// since on a short ledge the way to a spot can begin with a step back.
+function stepPlan(want, feet) {
+  let best = null;
+  for (const a of steps(s.x, want, feet)) {
+    let score = a.cost;
+    for (const b of steps(a.to, want, feet)) if (b.cost + 2 < score) score = b.cost + 2;
+    if (!best || score < best.score) best = { score, x: a.x, to: a.to, hop: a.hop };
+  }
+  return best;
+}
 function walkTo(x, tol) {
   tol = tol || 8;
   for (let k = 0; k < 40; k++) {
     const dx = x - s.x;
     if (Math.abs(dx) <= tol && s.ground) return true;
-    const dir = Math.sign(dx) || 1, h0 = H();
-    run(() => [-dir * 46, 8], 0.3);
-    const feet = h0 - C.BODY_R - 5;
-    let ok = footing(s.x - dir * 30, feet) && plant(s.x - dir * 30, h0 - 20, 0.5);
-    if (!ok && footing(s.x + dir * 30, feet)) {
-      run(() => [-dir * 46, 30], 0.2); run(() => [dir * 46, 30], 0.3);
-      ok = plant(s.x + dir * 30, h0 - 20, 0.5);
-    }
-    if (!ok) return false;
-    const left = x - s.x;                                 // planting can nudge the body, so measure again
-    const stepX = s.x + Math.sign(left) * Math.min(Math.abs(left), 60);
+    const h0 = H(), feet = h0 - C.BODY_R;
+    release();
+    const g = stepPlan(x, feet);
+    if (!g) return false;
+    const side = Math.sign(g.x - s.x);
+    run(() => [side * 30, 46], 0.3);                      // pestle up and over to that side
+    tipTo(g.x, feet + 26, 0.3);                           // above the slot
+    if (!plant(g.x, feet + 2, 0.5)) return false;
     carry(s.x, h0 + 20);
-    carry(stepX, h0 + 20);
+    carry(g.to, h0 + 20);
+    if (g.hop) hop();
     rest(0.5);
   }
   return Math.abs(x - s.x) <= tol * 2;
@@ -108,15 +161,33 @@ function walkTo(x, tol) {
 
 // Hook the top of a ledge whose near edge is at edgeX, then pull up and over.
 // dir = +1 when the ledge lies to the right, -1 when to the left.
+// The pestle does not grip, so it has to be set down behind a peg. This finds
+// the first peg in from a ledge's edge and returns the x just past it.
+const PEGS = [];
+polys.forEach((q) => (q.pegs || []).forEach((g) => { if (Math.abs(g.nx) < 0.2) PEGS.push({ x: g.x, h: -g.y, trap: q.trap }); }));
+PEGS.sort((a, b) => a.h - b.h);
+function slot(edgeX, topH, dir) {
+  let best = null;
+  for (const g of PEGS) {
+    if (g.h < topH - 4) continue;
+    if (g.h > topH + 4) break;
+    const d = dir * (g.x - edgeX);
+    if (g.trap || d < -8 || d > 60) continue;
+    if (!best || d < best.d) best = { d, x: g.x };
+  }
+  return best ? best.x + dir * (C.PEG_W / 2 + C.TIP_R + 1) : edgeX + dir * 18;
+}
 function climb(edgeX, topH, dir) {
+  const sx = slot(edgeX, topH, dir);
   run(() => [0, 40], 0.4);                               // pestle overhead first, clear of everything
-  tipTo(edgeX - dir * 14, topH + 24, 0.7);               // up past the corner
-  tipTo(edgeX + dir * 4, topH + 26, 0.3);                // a little way in over the ledge
-  if (!plant(edgeX + dir * 18, topH + 2, 0.6) || tipH() < topH) return 'could not hook';
+  tipTo(edgeX - dir * 14, topH + 30, 0.7);               // up past the corner
+  tipTo(sx, topH + 30, 0.4);                             // in over the ledge, above the pegs
+  if (!plant(sx, topH + 2, 0.6) || tipH() < topH) return 'could not hook';
   carry(edgeX - dir * 30, topH + C.BODY_R + 34);         // up close beside the ledge
   if (H() < topH + C.BODY_R) return 'could not pull up';
   carry(s.tx + dir * 20, topH + C.BODY_R + 30);          // lean in over the ledge
-  run(() => [-dir * 64, -4], 0.25);                      // let go: swing the pestle out behind...
+  release();
+  run(() => [-dir * 20, 50], 0.25);                      // let go: lift the pestle clear of the pegs...
   run(() => [-dir * 46, 8], 0.3);                        // ...and level, then drop onto the ledge
   rest(0.4);
   if (H() < topH + C.BODY_R - 4 || dir * (s.x - edgeX) < -4) return 'did not land on ledge';
@@ -236,7 +307,7 @@ function roof() {
   if (!plant(374, 998, 0.6) || tipH() < 1000) return fail('용마루', 'could not hook the ridge');
   carry(s.x, H() + 30, 90);
   carry(352, 996 + C.BODY_R + 22, 90);
-  run(() => [64, -4], 0.25);
+  release();
   run(() => [40, 50], 0.3);
   rest(0.5);
   if (H() < 1012 || Math.abs(s.x - 360) > 30) return fail('용마루', 'not on the ridge');
@@ -257,7 +328,7 @@ function moon(side, ox, oh, there) {
   carry(s.x, 3380 + oh, 90);
   carry(mx(852), 3392 + oh, 90);
   carry(mx(892), 3372 + oh, 90);
-  run(() => [side * 64, -4], 0.25);
+  release();
   run(() => [-side * 10, 60], 4, (st) => there(st));
   if (!there(s)) return fail('달', 'not in the bowl');
   if (VERBOSE) console.log(`ok   달  x=${s.x.toFixed(0)} h=${H().toFixed(0)} t=${time.toFixed(1)}s`);
@@ -270,14 +341,14 @@ function firstStar() {
   const P = Sim.UPPER.plats[0], top = P.top, edge = P.x + P.w;
   run(() => [0, 50], 3);                                 // pestle up, and slide to the middle of the bowl
   run(() => [64, 20], 0.4);
-  tipTo(edge + 18, top + 24, 0.7);
-  tipTo(edge - 2, top + 26, 0.3);
-  if (!plant(edge - 18, top + 2, 0.6) || tipH() < top) return fail('별 1', 'could not hook');
+  const sx = slot(edge, top, -1);
+  tipTo(edge + 18, top + 26, 0.7);
+  tipTo(sx, top + 26, 0.3);
+  if (!plant(sx, top + 2, 0.6) || tipH() < top) return fail('별 1', 'could not hook');
   carry(edge + 30, H() + 22, 90);                        // sideways out from under it...
   carry(edge + 30, top + C.BODY_R + 34, 90);             // ...then up beside it
-  carry(s.tx - 20, top + C.BODY_R + 30);
-  run(() => [64, -4], 0.25);
-  run(() => [46, 8], 0.3);
+  carry(edge - 24, top + C.BODY_R + 30);
+  hop();
   rest(0.4);
   if (H() < top + C.BODY_R - 4 || s.x > edge + 4) return fail('별 1', 'did not land on the star');
   if (VERBOSE) console.log(`ok   별 1  x=${s.x.toFixed(0)} h=${H().toFixed(0)} t=${time.toFixed(1)}s`);

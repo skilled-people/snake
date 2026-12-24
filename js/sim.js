@@ -27,7 +27,10 @@
     TIP_SPEED: 1500, // how fast the tip may swing through the air
     TIP_SPEED_LOAD: 540, // ...and how fast while it is bearing weight
     TIP_FOLLOW: 26,  // pointer-follow smoothing rate, 1/s
-    TIP_MU: 0.92,    // pestle grip on terrain
+    TIP_MU: 0,       // the pestle has no grip of its own: it slides on everything...
+    PEG_H: 8,        // ...and holds only where it is caught between the pegs that
+    PEG_W: 4,        //    stand in rows along the top of every step
+    PEG_EVERY: 23,   //    (at least this far apart, so the head just fits between two)
     BODY_MU: 0.48,   // default rabbit friction on terrain
     V_MAX: 1900,     // speed cap
     KNOCK_TIME: 2.5, // how long after a shove a hard wall can still catch the rabbit
@@ -482,6 +485,8 @@
     }
     crescent(END, { mu: 0.2, sub: 'end' });
 
+    for (k = 0; k < polys.length; k++) addPegs(polys[k]);
+
     // Index by height so a step only looks at what is near the rabbit.
     var bands = [], bi;
     for (k = 0; k < polys.length; k++) {
@@ -493,6 +498,96 @@
     polys.none = [];
 
     return polys;
+  }
+
+  // ----------------------------------------------------------------- pegs
+
+  // Rows of pegs along every upward-facing stretch of a shape. Only the
+  // pestle's head meets them (the rabbit passes through), so they change
+  // nothing about where the rabbit can stand: they are what the pestle holds
+  // on to, now that it does not grip. poly.tip is the outline the pestle
+  // collides with, pegs included; poly.pegs lists them for drawing.
+  function addPegs(poly) {
+    var pts = poly.pts, n, i, j, edges = [], first = -1;
+    if (poly.kind === 'cloud') {
+      // To the pestle a cloud's top is square at the ends, so that its first
+      // peg stands right at the end and not a corner's width in from it.
+      var sq = [], cl = false, cr = false;
+      for (i = 0; i < pts.length; i++) {
+        var c = pts[i];
+        if (c.y < poly.minY + 12.5 && c.x < poly.minX + 12.5) { if (!cl) { sq.push({ x: poly.minX, y: poly.minY }); cl = true; } }
+        else if (c.y < poly.minY + 12.5 && c.x > poly.maxX - 12.5) { if (!cr) { sq.push({ x: poly.maxX, y: poly.minY }); cr = true; } }
+        else sq.push(c);
+      }
+      pts = sq;
+    }
+    n = pts.length;
+    for (i = 0; i < n; i++) {
+      var a = pts[i], b = pts[(i + 1) % n], dx = b.x - a.x, dy = b.y - a.y, len = Math.sqrt(dx * dx + dy * dy);
+      var e = { a: a, len: len, tx: 0, ty: 0, nx: 0, ny: 0, top: false, at: [] };
+      if (len > 1e-6) {
+        e.tx = dx / len; e.ty = dy / len; e.nx = e.ty; e.ny = -e.tx;
+        if (inside(poly, (a.x + b.x) / 2 + e.nx * 1.5, (a.y + b.y) / 2 + e.ny * 1.5)) { e.nx = -e.nx; e.ny = -e.ny; }
+        e.top = e.ny < -0.72;
+      }
+      if (!e.top && first < 0) first = i;
+      edges.push(e);
+    }
+    if (first < 0) return;
+    // runs: neighbouring upward-facing edges that carry on in nearly the same direction
+    var run = [], total = 0, any = false;
+    function close() {
+      // rounded corners are made of short edges: the row starts where the flat does
+      while (run.length && run[0].len < 8) { total -= run[0].len; run.shift(); }
+      while (run.length && run[run.length - 1].len < 8) { total -= run[run.length - 1].len; run.pop(); }
+      if (total >= 30) {
+        // the first and last peg stand flush with the ends, so a ledge always has a lip to catch
+        var hw = C.PEG_W / 2, cnt = Math.max(1, Math.floor((total - 2 * hw) / C.PEG_EVERY));
+        for (var q = 0; q <= cnt; q++) {
+          var at = hw + (q * (total - 2 * hw)) / cnt, r = 0;
+          while (r < run.length - 1 && at > run[r].len) { at -= run[r].len; r++; }
+          if (run[r].len < 8) continue;
+          run[r].at.push(Math.max(hw, Math.min(run[r].len - hw, at)));
+          any = true;
+        }
+      }
+      run = []; total = 0;
+    }
+    for (j = 1; j <= n; j++) {
+      var ed = edges[(first + j) % n];
+      if (!ed.top) { close(); continue; }
+      if (run.length) {
+        var pv = run[run.length - 1];
+        if (pv.tx * ed.tx + pv.ty * ed.ty < 0.978) close();
+      }
+      run.push(ed); total += ed.len;
+    }
+    close();
+    if (!any) return;
+    var out = [], pegs = [], H = C.PEG_H, hw = C.PEG_W / 2;
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    function put(x, y) {
+      out.push({ x: x, y: y });
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    for (i = 0; i < n; i++) {
+      var g = edges[i];
+      put(g.a.x, g.a.y);
+      g.at.sort(function (u, v) { return u - v; });
+      for (j = 0; j < g.at.length; j++) {
+        var cx = g.a.x + g.tx * g.at[j], cy = g.a.y + g.ty * g.at[j];
+        put(cx - g.tx * hw, cy - g.ty * hw);
+        put(cx - g.tx * hw + g.nx * H, cy - g.ty * hw + g.ny * H);
+        put(cx + g.tx * hw + g.nx * H, cy + g.ty * hw + g.ny * H);
+        put(cx + g.tx * hw, cy + g.ty * hw);
+        pegs.push({ x: cx, y: cy, tx: g.tx, ty: g.ty, nx: g.nx, ny: g.ny });
+      }
+    }
+    poly.tip = { kind: poly.kind, id: poly.id, trap: poly.trap, mu: poly.mu, pts: out, minX: minX, maxX: maxX, minY: minY, maxY: maxY };
+    poly.pegs = pegs;
   }
 
   // ------------------------------------------------------------- geometry
@@ -527,12 +622,14 @@
   // that have been touched (poly id -> seconds since). One that has dropped
   // is not there to be hit; touching one that has not starts its clock.
   var _traps = null;
+  var _tipMode = false;          // true while it is the pestle's head being moved: then pegs count
   function pushCircle(p, r, polys, hit) {
     var any = false;
     for (var it = 0; it < 3; it++) {
       var moved = false;
       for (var k = 0; k < polys.length; k++) {
         var poly = polys[k];
+        if (_tipMode && poly.tip) poly = poly.tip;
         if (p.x + r < poly.minX || p.x - r > poly.maxX || p.y + r < poly.minY || p.y - r > poly.maxY) continue;
         if (poly.trap && _traps && _traps[poly.id] > C.TRAP_HOLD) continue;
         closest(poly, p.x, p.y);
@@ -559,6 +656,7 @@
     var best = Infinity, reach = r + 0.6;
     for (var k = 0; k < polys.length; k++) {
       var poly = polys[k];
+      if (_tipMode && poly.tip) poly = poly.tip;
       if (p.x + reach < poly.minX || p.x - reach > poly.maxX || p.y + reach < poly.minY || p.y - reach > poly.maxY) continue;
       if (poly.trap && _traps && _traps[poly.id] > C.TRAP_HOLD) continue;
       closest(poly, p.x, p.y);
@@ -613,9 +711,9 @@
         if (s.x < tp.minX - 70 || s.x > tp.maxX + 70 || s.y < tp.minY - 70 || s.y > tp.maxY + 70) delete tr[id];
       }
     }
-    _traps = tr;
+    _traps = tr; _tipMode = true;
     advance(s, all.bands ? all.bands[Math.max(0, Math.floor(-s.y / BAND))] || all.none : all, aimX, aimY);
-    _traps = null;
+    _traps = null; _tipMode = false;
     if (tr.hit) { delete tr.hit; s.trapHit = true; }
   }
 
@@ -639,9 +737,9 @@
     s.dx *= cl / dl; s.dy *= cl / dl;
     var Dx = s.x + s.dx, Dy = s.y + s.dy;
 
-    // 2. A tip that is already resting on terrain either holds or slides.
-    //    Grip follows Coulomb friction: the harder the tip is pressed into
-    //    the surface, the more sideways pull it can take before it slides.
+    // 2. A tip that is already resting on terrain slides along it toward
+    //    where the hand wants it. TIP_MU is zero, so nothing holds it but
+    //    the shape of the terrain: in practice, the pegs.
     _tip.x = s.tx; _tip.y = s.ty;
     var contact = false, free = true, i;
     if (s.tipContact) {
@@ -653,8 +751,13 @@
         if (etl > lim) {
           var slide = etl - lim;
           if (slide > 12) slide = 12;
-          _tip.x -= (etx / etl) * slide; _tip.y -= (ety / etl) * slide;
-          pushCircle(_tip, C.TIP_R, polys, null);
+          // in short hops, so that a peg stops it and is not stepped through
+          for (var left = slide; left > 0; left -= 2) {
+            var hop = left < 2 ? left : 2, bx = _tip.x, by = _tip.y;
+            _tip.x -= (etx / etl) * hop; _tip.y -= (ety / etl) * hop;
+            if (pushCircle(_tip, C.TIP_R, polys, null) &&
+                (_tip.x - bx) * (_tip.x - bx) + (_tip.y - by) * (_tip.y - by) < 0.25) break;
+          }
         }
         if (touching(_tip, C.TIP_R, polys)) {
           contact = true; free = false;
@@ -731,6 +834,7 @@
     _body.x = s.x + s.vx * dt;
     _body.y = s.y + s.vy * dt;
     s.ground = false;
+    _tipMode = false;                                 // from here on it is the rabbit that is moved
     var wedge = false;
     pushCircle(_body, C.BODY_R, polys, function (nx, ny, poly) {
       var vn = s.vx * nx + s.vy * ny;
