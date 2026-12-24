@@ -1,5 +1,7 @@
 /*
- * sim.js: physics and level for 달토끼 귀가길. No DOM here, so the same file
+ * sim.js: physics and level for 토끼탈 퇴근길. The level was first drawn as a
+ * mountain night (pine, tiled house, pagoda, kites, moon) and is now skinned
+ * as a city; the kind names in here are the old ones. No DOM here, so the same file
  * runs in the browser (window.Sim) and in node (module.exports) for tests.
  *
  * Coordinates: x grows right, y grows DOWN (canvas style). The level is
@@ -39,18 +41,18 @@
   };
 
   var ZONES = [
-    { name: '벼랑 아래', from: 0 },
-    { name: '기와집', from: 660 },
-    { name: '돌탑', from: 1240 },
-    { name: '연과 풍등', from: 1650 },
-    { name: '구름길', from: 2400 },
-    { name: '달', from: 3200 },
-    { name: '별밭', from: 3700 },
-    { name: '은하수', from: 12000 },
-    { name: '별똥별', from: 24000 },
-    { name: '깊은 밤', from: 36000 },
-    { name: '끝자락', from: 48000 },
-    { name: '진짜 달', from: 59100 }
+    { name: '골목', from: 0 },
+    { name: '슈퍼', from: 660 },
+    { name: '송신탑', from: 1240 },
+    { name: '간판 거리', from: 1650 },
+    { name: '매연 구름', from: 2400 },
+    { name: '접시', from: 3200 },
+    { name: '네온', from: 3700 },
+    { name: '불야성', from: 12000 },
+    { name: '실외기 숲', from: 24000 },
+    { name: '전광판', from: 36000 },
+    { name: '꼭대기', from: 48000 },
+    { name: '열기구', from: 59100 }
   ];
 
   // The first moon, 108 m up, is only where the fall stops being total. The

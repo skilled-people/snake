@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>달토끼 귀가길</title>
-<meta name="claude:search" content="달토끼 귀가길은 마우스나 방향키로 절굿공이를 휘둘러 바위, 기와지붕, 돌탑, 연과 풍등, 구름을 딛고 108 m의 달까지, 그리고 별과 별똥별을 딛고 1972 m의 진짜 달까지 올라가는 물리 등반 게임입니다. 군데군데 등불이 저장 지점 노릇을 하고, 건드리면 떨어지는 가짜 발판이 섞여 있습니다. 남색 밤하늘에 금빛 초승달이 떠 있는 한 화면짜리 캔버스 게임이며, 흔히 항아리 게임이라고 부르는 장르와 비슷한 조작감입니다. 토끼의 털 색, 귀, 표정, 장식과 공이 색을 고르고 내 이미지를 올려 몸통에 입힐 수 있습니다.">
+<title>토끼탈 퇴근길</title>
+<meta name="claude:search" content="토끼탈 퇴근길은 마우스나 방향키로 막대를 휘둘러 밤의 도시를 오르는 물리 등반 게임입니다. 인형탈 알바를 마친 토끼탈이 골목의 전봇대, 슈퍼 지붕, 송신탑, 간판과 전광판, 매연 구름을 딛고 108 m의 옥상 위성 접시까지, 그리고 네온관, 실외기, 드론, 철골과 크레인을 딛고 1972 m에 떠 있는 열기구까지 올라갑니다. 흔히 항아리 게임이라고 부르는 장르와 비슷한 조작감입니다. 군데군데 가로등이 저장 지점 노릇을 하고, 건드리면 떨어지는 가짜 발판과 들이받는 비둘기가 있습니다. 토끼탈의 털 색, 귀, 표정, 장식과 막대 색을 고르고 내 이미지를 올려 몸통에 입힐 수 있습니다.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Song+Myung&display=swap" rel="stylesheet">
@@ -17,8 +17,8 @@
     --night: #0a0e2a;        /* deepest sky, page background */
     --indigo: #1a2150;       /* panels, mid sky */
     --mist: #aeb7dc;         /* secondary text, clouds */
-    --paper: #f3eedd;        /* primary text, rabbit, kite paper */
-    --moon: #f6e3a1;         /* the one accent: moonlight gold */
+    --paper: #f3eedd;        /* primary text, rabbit, billboard paper */
+    --moon: #f6e3a1;         /* the one accent: sodium-lamp gold */
     --ember: #f08a3c;        /* warm light: lanterns, persimmons, warnings */
     --font-display: "Song Myung", "Nanum Myeongjo", "Apple SD Gothic Neo", serif;
     --font-body: "Gowun Dodum", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
@@ -45,7 +45,7 @@
   .hud .meta { display: flex; gap: 14px; color: var(--mist); font-variant-numeric: tabular-nums; font-size: 14px; }
   .hud .meta b { font-weight: 400; color: var(--paper); }
 
-  /* altitude rail: one stretch at a time, ground to moon, then moon to the real moon */
+  /* altitude rail: one stretch at a time, street to dish, then dish to balloon */
   .rail { position: fixed; right: 22px; top: 14%; bottom: 14%; width: 2px; background: linear-gradient(to top, rgba(174, 183, 220, .15), rgba(246, 227, 161, .55)); pointer-events: none; }
   .rail .tick { position: absolute; right: -3px; width: 8px; height: 1px; background: rgba(174, 183, 220, .6); }
   .rail .tick span { position: absolute; right: 16px; bottom: 6px; writing-mode: vertical-rl; font-family: var(--font-display); font-size: 13px; letter-spacing: .18em; color: rgba(174, 183, 220, .75); white-space: nowrap; }
@@ -67,7 +67,7 @@
   button.primary:hover { background: #fff3c4; }
   button.warn { border-color: var(--ember); color: #ffd2ae; }
 
-  /* zone name, written vertically like a hanging scroll */
+  /* zone name, written vertically like a shop sign down the side of a building */
   .zone { position: fixed; left: 50%; top: 20%; transform: translateX(-50%); writing-mode: vertical-rl; font-family: var(--font-display); font-size: 40px; letter-spacing: .3em; color: var(--paper); text-shadow: 0 2px 24px rgba(10, 14, 42, .95); opacity: 0; transition: opacity .9s ease; pointer-events: none; }
   .zone.show { opacity: .92; }
   .toast { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); max-width: min(520px, calc(100% - 32px)); text-align: center; font-family: var(--font-display); font-size: 20px; color: var(--paper); text-shadow: 0 2px 16px rgba(10, 14, 42, 1); opacity: 0; transition: opacity .7s ease; pointer-events: none; text-wrap: balance; }
@@ -131,10 +131,10 @@
 </style>
 </head>
 <body>
-<canvas id="view" tabindex="0" aria-label="게임 화면: 달토끼가 절굿공이로 밤 풍경을 오릅니다"></canvas>
+<canvas id="view" tabindex="0" aria-label="게임 화면: 토끼탈이 막대 하나로 밤의 도시를 오릅니다"></canvas>
 
 <div class="hud" aria-live="off">
-  <div class="name">달토끼 귀가길</div>
+  <div class="name">토끼탈 퇴근길</div>
   <div class="alt"><span id="alt">0</span><small>m</small></div>
   <div class="meta"><span>최고 <b id="best">0</b> m</span><span>시간 <b id="time">00:00</b></span><span>추락 <b id="falls">0</b></span></div>
 </div>
@@ -156,27 +156,27 @@
 
 <div class="veil" id="intro">
   <div class="card">
-    <h1>달토끼<br><em>귀가길</em></h1>
-    <p>방아를 찧다 달에서 굴러떨어진 토끼가 있습니다. 손에 남은 건 절굿공이 하나. 이걸로 땅을 짚고, 턱에 걸고, 몸을 밀어 올려 달까지 돌아가세요.</p>
+    <h1>토끼탈<br><em>퇴근길</em></h1>
+    <p>인형탈 알바가 끝났습니다. 탈은 벗겨지지 않고, 손에 남은 건 막대 하나. 이걸로 땅을 짚고, 턱에 걸고, 몸을 밀어 올려 이 도시 꼭대기에 떠 있는 열기구까지 올라가세요.</p>
     <ol>
-      <li><span><b>마우스나 트랙패드를 움직이면</b> 토끼가 그쪽으로 절굿공이를 뻗습니다. 마우스가 없으면 <b>방향키나 WASD</b>로 공이 끝을 옮기고(Shift를 누르면 천천히, 한글 입력 상태여도 됩니다), 터치 화면에서는 아무 데나 대고 끌면 됩니다.</span></li>
-      <li><span><b>공이로 바닥을 누르면</b> 몸이 떠오르고, <b>턱에 걸고 당기면</b> 몸이 딸려 올라갑니다. 천천히 움직일수록 정확합니다.</span></li>
-      <li><span><b>등불이 저장 지점입니다.</b> 등불 옆에 올라서면 불이 켜지고, 그 뒤로 떨어지면 그 등불로 돌아옵니다. 달은 108 m, 진짜 달은 1972 m에 있습니다.</span></li>
+      <li><span><b>마우스나 트랙패드를 움직이면</b> 토끼탈이 그쪽으로 막대를 뻗습니다. 마우스가 없으면 <b>방향키나 WASD</b>로 막대 끝을 옮기고(Shift를 누르면 천천히, 한글 입력 상태여도 됩니다), 터치 화면에서는 아무 데나 대고 끌면 됩니다.</span></li>
+      <li><span><b>막대로 바닥을 누르면</b> 몸이 떠오르고, <b>턱에 걸고 당기면</b> 몸이 딸려 올라갑니다. 천천히 움직일수록 정확합니다.</span></li>
+      <li><span><b>가로등이 저장 지점입니다.</b> 가로등 옆에 올라서면 불이 켜지고, 그 뒤로 떨어지면 그 가로등으로 돌아옵니다. 옥상 접시는 108 m, 열기구는 1972 m에 있습니다.</span></li>
     </ol>
     <div class="row">
       <button type="button" class="primary" id="btnStart">올라가기</button>
       <button type="button" id="btnFresh" hidden>처음부터 다시</button>
-      <button type="button" id="btnDressIntro">토끼 꾸미기</button>
+      <button type="button" id="btnDressIntro">토끼탈 꾸미기</button>
     </div>
-    <p class="fine" id="introFine">R 처음부터 · M 소리 · C 꾸미기 · 진행 상황과 토끼 모습은 이 브라우저에 저장됩니다.</p>
+    <p class="fine" id="introFine">R 처음부터 · M 소리 · C 꾸미기 · 진행 상황과 토끼탈 모습은 이 브라우저에 저장됩니다.</p>
   </div>
 </div>
 
 <div class="veil" id="dress" hidden>
   <div class="card wide">
-    <h2>토끼 꾸미기</h2>
+    <h2>토끼탈 꾸미기</h2>
     <div class="dress-body">
-      <canvas id="preview" aria-label="지금 고른 토끼 모습"></canvas>
+      <canvas id="preview" aria-label="지금 고른 토끼탈 모습"></canvas>
       <div class="dress-col">
         <div id="dressOptions"></div>
         <div class="opt photo">
@@ -193,7 +193,7 @@
               <span class="pair"><input type="checkbox" id="photoFace" disabled>
               <label for="photoFace">표정 겹쳐 그리기</label></span>
             </div>
-            <p id="photoMsg" role="status">올린 이미지는 토끼 몸통에 둥글게 입혀집니다. 이 브라우저에만 저장되고 어디로도 보내지 않습니다.</p>
+            <p id="photoMsg" role="status">올린 이미지는 토끼탈 몸통에 둥글게 입혀집니다. 이 브라우저에만 저장되고 어디로도 보내지 않습니다.</p>
           </div>
         </div>
       </div>
@@ -207,12 +207,12 @@
 
 <div class="veil" id="ending" hidden>
   <div class="card">
-    <h1>진짜 달에<br><em>닿았습니다</em></h1>
-    <p>1972 m. 토끼가 절구 옆에 자리를 잡았습니다. 오늘 밤 방아 소리가 다시 들릴 겁니다.</p>
+    <h1>열기구에<br><em>올라탔습니다</em></h1>
+    <p>1972 m. 도시의 불빛이 발아래로 멀어집니다. 탈은 여전히 벗겨지지 않지만, 어쨌든 퇴근입니다.</p>
     <p class="result">걸린 시간 <span id="endTime">00:00</span> · 추락 <span id="endFalls">0</span>번</p>
     <div class="row">
       <button type="button" class="primary" id="btnAgain">한 번 더</button>
-      <button type="button" id="btnStay">달에 머물기</button>
+      <button type="button" id="btnStay">바구니에 머물기</button>
     </div>
   </div>
 </div>

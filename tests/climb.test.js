@@ -453,4 +453,4 @@ function dropChecks() {
 dropChecks();
 
 if (failed) { console.log(`\n${failed} failure(s)`); process.exit(1); }
-console.log('Every route reaches the moon, and the real moon can be reached from it.');
+console.log('Every route reaches the dish at 108 m, and the balloon at 1972 m can be reached from it.');
